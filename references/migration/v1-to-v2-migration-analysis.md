@@ -32,7 +32,7 @@ This document is the analysis behind the developer migration guide. It lists exa
 | Client config | One base URL `/api/v1`, plus a **separate translation host** | One host. `/v2` for REST, `/v2/*/live` for WebSockets, `/socket.io/` for `/live-agent` | V1 §1, §9 · V2 §B |
 
 ### 1.2 Moving from V1 JWT auth to V2 session auth
-V2 uses **cookies for browsers** and a **Bearer session token for native and server clients**. Both identify the same server-side session. Mobile apps do **not** switch to cookies.
+V2 uses **cookies for browsers** and a **Bearer session token for native and server clients**. Both identify the same server-side session. Mobile apps do **not** switch to cookies (an app built on the Better Auth Expo client may send its session as a cookie on `/v2/auth/*` calls; the server accepts either).
 
 **All clients**
 1. Remove the V1 token model.
@@ -91,7 +91,7 @@ Change types: **Same** · **Changed** (same purpose and path pattern, different 
 | `/api/v1/auth/verify-otp` (`type: signup`) | `/v2/auth/email-otp/verify-email` | POST | Replaced | `token`→`otp`; drop `type` | V2 §A.3 |
 | `/api/v1/auth/verify-otp` (`type: magiclink` / `email`) | `/v2/auth/sign-in/email-otp` | POST | Replaced | `token`→`otp`; drop `type` | V2 §A.3 |
 | `/api/v1/auth/verify-otp` (`type: recovery`) | `/v2/auth/email-otp/check-verification-otp` (optional) + `/v2/auth/email-otp/reset-password` | POST | Replaced | Code check and password set merge into one reset call | V2 §C.1 |
-| `/api/v1/auth/verify-otp` (`type: invite`, `email_change`) | — | POST | Removed | Delete. Confirmed: no V2 use. Change email uses links; staff invites are a dashboard feature | V1 §3 · API team 2026-10-07 |
+| `/api/v1/auth/verify-otp` (`type: invite`, `email_change`) | — | POST | Removed | Delete. Confirmed: no V2 use. Change email uses links; staff invites are a dashboard feature | V1 §3 · resolved 2026-10-07 |
 | `/api/v1/auth/resend-verification` | `/v2/auth/email-otp/send-verification-otp` (`type: "email-verification"`) | POST | Replaced | Same endpoint as send-otp, different `type` | V2 §A.3 |
 | `/api/v1/auth/reset-password` | `/v2/auth/email-otp/request-password-reset` (code) or `/v2/auth/request-password-reset` (link) | POST | Renamed | Choose the code or link flow | V2 §C.1 |
 | `/api/v1/auth/update-password` (after recovery) | `/v2/auth/email-otp/reset-password` or `/v2/auth/reset-password` | POST | Replaced | Reset with code + email, or with link token; no Bearer needed | V2 §C.1 |
@@ -183,7 +183,7 @@ Change types: **Same** · **Changed** (same purpose and path pattern, different 
 Request mapping notes:
 - **Optionality:** V1 bind required `mac_bt`, `model`, `name` and `device_token`. In V2 everything except `macAddress` is optional.
 - **Body strictness:** V1 bind / unbind / rename rejected unknown fields. V2 only validates the fields it knows (V1 §7 · V2 §C.5).
-- **`device_type`, `request_configuration_sn`: drop them** (confirmed by the API team). Send `modelCode` instead: 4 uppercase hex digits (`000A`), not V1's `0215000A`. The model is resolved from `modelCode` alone (exact match), only on the first bind of a device without a model.
+- **`device_type`, `request_configuration_sn`: drop them**. Send `modelCode` instead: 4 uppercase hex digits (`000A`), not V1's `0215000A`. The model is resolved from `modelCode` alone (exact match), only on the first bind of a device without a model.
 
 ### 3.5 Live translation
 | Item | V1 | V2 | Change |
@@ -223,7 +223,7 @@ Request mapping notes:
 - **Removed:**
   - `refreshToken`, `expiresIn`, `expiresAt`, `token_type`
   - `profile` (use `GET /v2/me` or `GET /v2/auth/get-session`)
-  - `subscription`: **Needs manual review**, no V2 equivalent in the inventory
+  - `subscription`: **Removed.** Deprecated, with no V2 mapping. V2 plans are a separate feature (`GET /v2/me/subscription`, V2 subscription integration guide)
   - `user_role` (V2 `user.role` is staff-only)
 - **Renamed:**
   - `accessToken` → `token`
@@ -260,7 +260,7 @@ Request mapping notes:
 | `id` (int) | `id` (UUID) | type |
 | `mac_ble` | `macAddress` | renamed |
 | `mac_bt` | `macAddressBt` | renamed |
-| `model` | `modelCode` (+ new `modelId`) | renamed; send the last 4 hex digits only (`0215000A` → `000A`) |
+| `model` | `modelCode` (+ new `modelId`) | renamed; the app sends the last 4 hex digits only (`0215000A` → `000A`); the API does not convert it |
 | `name` | `name` | same |
 | `firmware_ver` | `firmwareVersion` | renamed |
 | `serial` | `serialNumber` | renamed |
@@ -532,27 +532,27 @@ Each of these breaks an unmodified V1 client:
 ### Needs manual review
 | # | Item | Why |
 |---|---|---|
-| 1 | V1 sign-in `subscription` | No V2 equivalent in the inventory |
-| 2 | LINE sign-in | Uses a redirect flow, not the ID-token call |
-| 3 | Which model the code `000A` points to in production (G09NBA glasses, Bach firmware) | Production data, not in the source |
+| 1 | LINE sign-in | Uses a redirect flow, not the ID-token call |
+| 2 | Which model the code `000A` points to in production (G09NBA glasses, Bach firmware) | Production data, not in the source |
 
 **Resolved since the first analysis:**
 - V2 sign-up body is `{token: null, user}`.
 - V2 email-code sign-in creates the account if none exists.
 - Every V2 account has a `glassUserId`.
 
-**Resolved by the API team (2026-10-07, checked against the API source, `dev` commit `685fd7a9b`):**
+**Resolved items (2026-10-07, checked against the API source, `dev` commit `685fd7a9b`):**
 
 | Item | Answer |
 |---|---|
-| V1 profile fields | `img` → `image` (changed with `POST /v2/auth/update-user`, URL only). `phone`, `birthday`, `height`, `weight`, `gender`, `bg_image`, `language`: not in V2. Drop them |
+| V1 sign-in `subscription` | Deprecated. No V2 mapping: delete it. V2 plans are a separate feature (V2 subscription integration guide) |
+| V1 profile fields | `img` → `image` (changed with `POST /v2/auth/update-user`, a URL; a photo file can be uploaded with `PUT /v2/me/avatar`). `phone`, `birthday`, `height`, `weight`, `gender`, `bg_image`, `language`: not in V2. Drop them |
 | `verify-otp` types `invite` and `email_change` | No V2 use. Delete them |
 | `cloud_token` / `cloud_token_ble` | Generated by the app: `(unixSeconds & 0xFFFFFF) \| 0xE0000000` |
 | `release_directive`, `reserved_by_other`, `RESERVED_BY_OTHER` | No server state. Stale glasses bindings are cleared over BLE. `DEVICE_CONTENDED` is not a replacement and has no retry delay |
 | Factory-reset takeover (`claim: true`) | No customer path. Staff-only force-unbind. Remove the claim UI |
-| `device_type`, `request_configuration_sn`, `UNSUPPORTED_MODEL` | Drop them. Send `modelCode`. A bind never fails because of the model |
+| `device_type`, `request_configuration_sn`, `UNSUPPORTED_MODEL` | Drop them. Send `modelCode` as 4 hex digits (`000A`); the app converts it, not the API. A bind never fails because of the model |
 | Photo tool ack | `{ acknowledged: true }` right away, then `photo_tool_response`. Only for the AI photo tool. Message under 1 MB |
-| Step after the change-email link | A second link goes to the new address; the app session is kept; refresh with `get-session` |
+| Step after the change-email link | A second link goes to the new address; the app session is kept; re-read the user with `GET /v2/auth/get-session` |
 | Change password by email code while signed in | Not available. Use the reset flow (signs out every session) |
 | Firmware model override, firmware before bind | The server picks firmware from the device's model; the client can't change it. OTA only after bind |
 | Legacy MBNetwork hosts | Retired. See guide §5.6 for the replacements |
