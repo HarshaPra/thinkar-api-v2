@@ -1,6 +1,8 @@
 # V2 Technical Inventory
 
-This document describes how API V2 works: authentication, structure, endpoints, models, errors and client integration.
+This document describes how API V2 works: authentication, structure, endpoints, models, errors and client integration. It is shared by both guides: the V1 → V2 migration guide, and the V2 subscription integration guide.
+
+> **Checked against:** sections A–H against `dev` commit `685fd7a9b` (2026-10-06). The subscription parts (§C.10, the plan refusals in §C.7–§C.9, §D.4, §E.2, §E.4) and the profile photo (§C.2) against branch `feat/subscription-module`, commit `e44ff5d83` (2026-11-28), which is going into `dev`.
 
 ---
 
@@ -58,7 +60,7 @@ Steps, in this order:
 |---|---|
 | Lifetime | **7 days** |
 | Sliding renewal | An active session's expiry is extended once a day when it's used |
-| Refresh token | **None.** There is no token refresh call |
+| Refresh token | **None.** There is no token refresh call. `/v2/auth/refresh-token` refreshes a linked Google/Apple provider token, not the session |
 | Freshness | Some sensitive actions need a recent sign-in; otherwise `403 AUTH_REAUTH_REQUIRED` |
 | Ended by | Sign-out, a newer phone signing in, a password reset (ends **all** sessions), account deletion |
 | Account removed by staff | Requests return `401 ACCOUNT_DELETED_BY_ADMIN` |
@@ -143,14 +145,16 @@ When limited: `429 RATE_LIMITED` with a `retry-after` header.
 | Group | Purpose |
 |---|---|
 | `/v2/auth/*` | Sign-up, sign-in, sessions, passwords, email |
-| `/v2/me` | Current user, push token, device removals |
+| `/v2/me` | Current user, push token, device removals, profile photo |
+| `/v2/me/plans`, `/v2/me/subscription` | Plans for sale, the user's plan and usage, store purchases (§C.10) |
+| `/v2/webhooks` | App Store and Google Play notifications (store → server; not for apps) |
 | `/v2/account` | Account deletion |
 | `/v2/org` | Current workspace |
 | `/v2/devices` | Customer device binding and firmware |
 | `/v2/app-releases` | App update check |
 | `/v2/assistant` | Assistant preferences (+ live WebSocket) |
 | `/v2/translation` | Live translation WebSocket |
-| `/v2/contacts`, `/v2/reports`, `/v2/teleprompter/sessions`, `/v2/sports/nba` | Feature APIs |
+| `/v2/contacts`, `/v2/reports`, `/v2/teleprompter/sessions`, `/v2/photo-translations`, `/v2/sports/nba` | Feature APIs |
 | `/v2/admin/*`, `/v2/dashboard/*`, `/v2/agent-tests` | Staff only |
 
 ---
@@ -170,7 +174,7 @@ When limited: `429 RATE_LIMITED` with a `retry-after` header.
 | POST | `/v2/auth/reset-password` | Public | `{ newPassword, token }` | success body; **ends all sessions** |
 | POST | `/v2/auth/change-email` | Session | `{ newEmail, callbackURL? }` | `{ status: true }` (see below) |
 | GET | `/v2/auth/one-time-token/generate` | Session | — | one-time WebSocket ticket (§F.2) |
-| POST | `/v2/auth/update-user` | Session | `{ name?, image? }` | success body. Only `name` and `image` can be changed; `image` is a URL (there is no upload endpoint) |
+| POST | `/v2/auth/update-user` | Session | `{ name?, image? }` | success body. Only `name` and `image` can be changed; `image` is a URL. To upload a photo file, use `PUT /v2/me/avatar` (§C.2) |
 
 - Email-code `type` values: `email-verification`, `sign-in`, `forget-password`. `change-email` is listed by the plugin, but `send-verification-otp` rejects it with `400` and change email by code is not enabled: change email uses links.
 - There is no signed-in "change password by email code". Users who forgot their password use the reset flow, signed in or not.
@@ -193,6 +197,10 @@ When limited: `429 RATE_LIMITED` with a `retry-after` header.
 | PUT | `/v2/me/push-token` | `{ platform: "ios" \| "android", token: <Expo push token>, appBuild? }` | `{ ok: true }` |
 | DELETE | `/v2/me/push-token` | `{ token }` | `{ ok: true }` (always) |
 | GET | `/v2/me/device-removals?since=<ISO-8601>` | — | `{ removals: [ { deviceId, macAddress, name, removedAt } ] }`. Glasses removed by staff; default window 30 days, newest first |
+| PUT | `/v2/me/avatar` | Raw image body. `Content-Type: image/jpeg`, `image/png` or `image/webp`; `Content-Length` required, at most 2 MB | `{ avatarUrl }`: a short-lived signed link (about 1 hour). Never store it. Wrong type or size → `400 VALIDATION_FAILED` with `details` |
+| DELETE | `/v2/me/avatar` | — | `204`, with or without a photo to remove |
+
+- The uploaded photo is separate from `image` in `get-session` (a URL, set by `update-user` or the social provider). No customer endpoint returns the uploaded photo later; only the `PUT` answer carries its link.
 
 ### C.3 Account deletion
 `DELETE /v2/account`. Body `{ password? }` → `{ success: true }`.
@@ -262,7 +270,7 @@ All `/v2/devices` routes need a session and act only on the signed-in user's dev
 - Repeating it for a device you already own is a safe retry: it updates the reported facts and returns success.
 - `deviceToken` (optional): numeric string, 1–20 digits.
 - Unknown body fields are ignored. There is no `device_type`, `request_configuration_sn` or `claim`.
-- **Model:** `modelCode` (4 uppercase hex digits, e.g. `0007`; no `02 15` or `0x` prefix) is trimmed, upper-cased and matched exactly against the model codes, only while the device has no model. A bind never changes an existing model and never fails because of the model. An unknown code is saved without a model.
+- **Model:** `modelCode` (4 uppercase hex digits, e.g. `0007`; no `02 15` or `0x` prefix) is trimmed, upper-cased and matched exactly against the model codes, only while the device has no model. A bind never changes an existing model and never fails because of the model. An unknown code is saved without a model. The API doesn't strip a `0215` prefix: the client sends the 4 digits, and a `0215000A` value is stored as-is and links to no model.
 - A device owned by another account is refused with `409 DEVICE_ALREADY_OWNED` (logged as `rebind_rejected`). There is no takeover; only staff can release it (`POST /v2/admin/devices/{id}/force-unbind`, internal role `manage`).
 
 | Status | Code |
@@ -344,8 +352,12 @@ Server → client:
 | `error` | `{ message, code?, retryAfterMs? }`. `code`: `service_error`, `timeout`, `rate_limited` |
 | `device_tool_call` | `{ tool, args }`. Acknowledge **right away**. The ack is passed to the model as the tool result. The server's tool timeout is **10 s** by default (configurable in the database); 30 s is only the socket's backstop |
 | `session_revoked` | The session ended; the socket is disconnected |
+| `subscription_refused` | `{ reason, message }`. The user's plan refused the call at the start, or ended it at the limit. The socket is disconnected right after. Don't auto-reconnect (§C.10) |
+| `service_refused` | `{ service, reason }`. The plan refused one use (today only `service: "ai_photo"`); **the call goes on**. No `device_tool_call` is sent for that photo, and the agent tells the user |
 
 If the assistant service isn't configured, the server emits `error` "Provider not configured" and disconnects.
+
+The glasses for the plan check come from `device_mac`: they count only when the user owns them (§C.10).
 
 **Photo requests.** The assistant asks for a photo with `device_tool_call`:
 - `thinkar_device_tool_page_take_AI_photo` (photo for AI analysis): ack with `{ acknowledged: true }` right away, then emit `photo_tool_response` `{ status: "ok", data: { image: <base64 JPEG, no data: prefix> } }` when the image is ready. On a failed capture emit `{ status: "error", data: { message } }`; the server logs it and drops it.
@@ -385,8 +397,9 @@ Server → client:
 | `{type:"interrupted"}` / `{type:"turn_complete"}` | Turn state |
 | `{type:"ping"}` | Heartbeat; reply `pong` |
 | `{type:"error", message, code?, retryAfterMs?}` | Failure |
+| `{type:"service_refused", service, reason}` | The plan refused one use (an AI photo); the call goes on |
 
-Close codes: `4401` unauthenticated, `4500` service not configured or connect failed, `4503` server shutting down.
+Close codes: `4401` unauthenticated, `4402` refused or ended by the user's plan (close text = the reason, e.g. `quota_reached`; don't reconnect), `4500` service not configured or connect failed, `4503` server shutting down.
 
 ### C.9 Real-time: live translation (raw WebSocket)
 | Item | Value |
@@ -396,7 +409,7 @@ Close codes: `4401` unauthenticated, `4500` service not configured or connect fa
 | Defaults | `source_lang` = `auto`, `target_lang` = `en`; speech on unless `speak=off` |
 | Frames | **JSON text only** |
 | Heartbeat | Server sends `ping` every **20 s**; reply `{type:"pong"}`. The session is closed after **90 s** without a pong |
-| Close codes | `4401` unauthenticated, `4500` not configured / switched off / start failed, `4503` shutting down or too many active sessions |
+| Close codes | `4401` unauthenticated, `4402` refused or ended by the user's plan (close text = the reason; don't reconnect), `4500` not configured / switched off / start failed, `4503` shutting down or too many active sessions |
 
 Client → server:
 
@@ -420,6 +433,41 @@ Server → client:
 | `{type:"audio", sentenceId, data}` | Spoken translation: base64 **PCM16, 24 kHz, mono** |
 | `{type:"ping"}` | Heartbeat |
 | `{type:"error", message, code?, retryAfterMs?}` | `code`: `service_error`, `config_error`, `rate_limited` |
+
+### C.10 Plans and subscriptions
+Full flow, examples and rules: **the V2 subscription integration guide** (`v2-subscription-integration-guide.md`). Store and portal set-up: **the V2 subscription admin guide** (`v2-subscription-admin-guide.md`).
+
+**Model:**
+- Every app that sells plans has an **app key**. The sign-in's `x-app-key` header picks the app for the whole session; no key is AiLENS (`ailens`). An unknown key refuses the sign-in with `400 APP_KEY_INVALID`.
+- An app has a free plan (no subscription row), paid plans (App Store / Google Play) and staff-given plans (`manual`). A plan is for every glasses model or for some models only; a user holds at most one plan per set of glasses.
+- Services: `agent_live`, `translation_live`, `transcription_live` (milliseconds), `agent_live_tokens` (tokens), `photo_translate`, `teleprompter`, `ai_photo` (count). Quotas reset per UTC `day` or per `month`. Amounts are strings.
+- The glasses count only when the user owns them: `x-device-id` on REST, `device_mac` on live sessions.
+
+**Endpoints (all Session):**
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| GET | `/v2/me/plans` | — | `{ plans: [ { id, code, name, description, billingPeriod, deviceModelIds, replaces, services: [ { code, quota, resetPeriod, unit } ], apple: { productId, group, blocked } \| null, google: { productId, basePlanId, blocked } \| null } ] }`. No price: show the store's |
+| GET | `/v2/me/subscription` | — | `{ at, kind: plan \| blocked \| unrestricted, enforced, deviceId, plan, subscription, services: [ { code, unit, resetPeriod, quota, used, left, windowStart, windowEnd } ], livePlans, cancelNeeded, reason, unrestrictedWhy }` |
+| POST | `/v2/me/subscription/account-token` | — | `{ accountToken }` (UUID; Apple `appAccountToken`, Google `obfuscatedAccountId`) |
+| POST | `/v2/me/subscription/check` | `{ store: apple \| google, productId, basePlanId? }` | `{ accountToken, replaces }`. Call just before the payment sheet |
+| POST | `/v2/me/subscription/apple` | `{ signedTransaction }` (StoreKit 2 JWS) | Same as `GET /v2/me/subscription` |
+| POST | `/v2/me/subscription/google` | `{ productId, purchaseToken }` | Same as `GET /v2/me/subscription`. The server acknowledges the purchase |
+| POST | `/v2/me/subscription/restore` | `{ apple: [JWS], google: [ { productId, purchaseToken } ] }`, at most 20 each | `GET /v2/me/subscription` shape + `restored: [ { store, result: restored \| ignored \| other_account \| invalid \| product_unknown } ]`. 10 calls per 15 minutes per user |
+| POST | `/v2/webhooks/app-store`, `/v2/webhooks/google-play` | Store → server | Public; not for apps |
+
+**Plan refusals:**
+
+| Channel | Refused at the start or ended at the limit | One use refused, the call goes on |
+|---|---|---|
+| HTTP (`POST /v2/photo-translations`, `POST /v2/teleprompter/sessions`) | `403 SUBSCRIPTION_REQUIRED` / `SUBSCRIPTION_EXPIRED` / `SUBSCRIPTION_NOT_FOR_DEVICE` / `SUBSCRIPTION_QUOTA_REACHED` | — |
+| Socket.IO `/live-agent` | `subscription_refused` `{ reason, message }`, then disconnect | `service_refused` `{ service, reason }` |
+| `/v2/assistant/live` | Close `4402`, text = reason | `{type:"service_refused", service, reason}` |
+| `/v2/translation/live` | Close `4402`, text = reason | — |
+
+- Reasons: `no_subscription`, `subscription_expired`, `plan_not_for_device`, `quota_reached`; `service_refused` adds `not_in_plan`. A service the plan leaves out refuses a session as `quota_reached`.
+- Live sessions are checked when they open and every 30 s after; a call can run up to about a minute past its limit.
+- Nothing is refused when the app has no limits set up (`kind: "unrestricted"`) or its limits are switched off (`enforced: false`).
 
 ---
 
@@ -488,7 +536,9 @@ The session object shows the main fields; other session and user fields may be p
 |---|---|---|
 | `Authorization: Bearer <token>` | Native clients, protected routes | Session |
 | `Content-Type: application/json` | Requests with a body | — |
-| `x-install-id` | Recommended on sign-in (mobile) | UUID per install; enables "one phone per account" |
+| `x-install-id` | Recommended on sign-in (AiLENS) | UUID per install; enables "one phone per account". **Partner apps must not send it**: it isn't kept apart per app, so it would sign the user out of AiLENS |
+| `x-app-key` | Partner apps, on every call that creates a session | The app whose plans apply. None = AiLENS. Unknown → `400 APP_KEY_INVALID`. Only native apps can send it (not on the CORS list) |
+| `x-device-id` | Once glasses are paired, on every REST call | The device UUID of the glasses in use. Counts only when the user owns them; a bad or unknown id is ignored, never an error |
 | `x-timezone` | Optional | IANA time zone (e.g. `Asia/Colombo`); display hint for device history and firmware reports |
 | `x-client-brand`, `x-client-model`, `x-client-os` | Optional | Phone details for audit history (max 64 chars each) |
 
@@ -537,6 +587,12 @@ Only `/readyz` and `/health` differ: on `503` they return `{ db, status }`.
 | | `DEVICE_TOKEN_INVALID` | 422 |
 | Account | `ACCOUNT_SOLE_OWNER` | 409 |
 | | `ACCOUNT_DELETED_BY_ADMIN` | 401 |
+| Subscription | `SUBSCRIPTION_REQUIRED`, `SUBSCRIPTION_EXPIRED`, `SUBSCRIPTION_NOT_FOR_DEVICE`, `SUBSCRIPTION_QUOTA_REACHED` | 403 |
+| | `APP_KEY_INVALID` | 400 |
+| Store purchase | `STORE_PRODUCT_UNKNOWN`, `STORE_PURCHASE_INVALID` | 422 |
+| | `STORE_PURCHASE_OTHER_ACCOUNT`, `STORE_PLAN_OVERLAP`, `STORE_SANDBOX_CONFLICT` | 409 |
+| | `STORE_PLAN_NOT_FOR_DEVICE` | 403 |
+| | `STORE_UNAVAILABLE` | 503 |
 | Other | `STORAGE_UNAVAILABLE`, `SPORTS_UNAVAILABLE` | 503 |
 | | `CONTACTS_SYNC_NOT_CONSENTED` | 403 |
 
@@ -557,8 +613,8 @@ Only `/readyz` and `/health` differ: on `503` they return `{ db, status }`.
 ### E.4 Real-time errors
 | Channel | Error signal |
 |---|---|
-| Socket.IO `/live-agent` | `connect_error` on auth failure; `error` event `{ message, code?, retryAfterMs? }` during a session; `session_revoked` when the session ends |
-| WebSockets `/v2/*/live` | `{type:"error", ...}` frame during a session; close codes `4401`, `4500`, `4503` |
+| Socket.IO `/live-agent` | `connect_error` on auth failure; `error` event `{ message, code?, retryAfterMs? }` during a session; `session_revoked` when the session ends; `subscription_refused` when the plan refuses or ends the call; `service_refused` when it refuses one use |
+| WebSockets `/v2/*/live` | `{type:"error", ...}` frame during a session; close codes `4401`, `4402` (plan), `4500`, `4503` |
 
 ---
 
@@ -567,7 +623,8 @@ Only `/readyz` and `/health` differ: on `503` they return `{ db, status }`.
 ### F.1 Mobile / native apps
 1. Sign in (§A.3). Store the token from the **`set-auth-token` header** (or the body `token`).
 2. Send `Authorization: Bearer <token>` on every protected call, including the Socket.IO handshake header.
-3. Send **`x-install-id: <uuid>`** (one per install, persisted) on sign-in requests.
+3. AiLENS: send **`x-install-id: <uuid>`** (one per install, persisted) on sign-in requests. Partner apps: send **`x-app-key`** on sign-in instead, and no `x-install-id`.
+   - Once glasses are paired, send `x-device-id` on every REST call (plans can depend on the glasses model).
 4. There is **no refresh step**. On `401` (`UNAUTHENTICATED` or `ACCOUNT_DELETED_BY_ADMIN`), send the user to sign-in.
 5. On sign-out: `DELETE /v2/me/push-token` **first**, then `POST /v2/auth/sign-out`.
 6. Optional: register for push with `PUT /v2/me/push-token`; check `GET /v2/me/device-removals` when the app returns to the foreground.
@@ -618,4 +675,6 @@ These depend on the deployment. Confirm them for each environment:
 - The list of allowlisted web origins.
 - Whether staff two-factor authentication is enforced.
 - The maximum number of concurrent live-translation sessions.
+- Each partner app's app key, and which plans each app has published.
+- Which store environments the server accepts: production takes App Store / Play production and sandbox purchases; every other environment takes sandbox only.
 - Full response schemas for every endpoint, from `GET /openapi.json` on that environment.

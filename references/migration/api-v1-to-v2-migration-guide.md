@@ -15,6 +15,8 @@ V2 is not backward compatible with V1. Paths, tokens, payloads and errors all ch
 
 **Who should read this:** developers who maintain an app or service that calls API V1 today.
 
+**Plans and subscriptions** aren't part of this migration. V1's subscription data is deprecated (§2.4). To sell or show plans once your app is on V2, follow the **V2 subscription integration guide**.
+
 ---
 
 ## 2. Before You Start
@@ -47,8 +49,8 @@ V2 is not backward compatible with V1. Paths, tokens, payloads and errors all ch
   | Owner wasn't a valid account, or the device wasn't in an owned state | Unowned; the user binds it again |
   | Device token wasn't a 1–20 digit number | Kept without a token; the user binds again to store one |
   | Deleted or decommissioned | `retired`; it can't be bound |
-- **There is no refresh token in V2.** Sessions last 7 days and renew automatically while in use.
-- **Mobile apps keep the Bearer header.** Only browsers move to cookies.
+- **There is no refresh token and no refresh call in V2.** Sessions last 7 days and the server extends them while in use. This is the same for browsers and native apps (§4.6).
+- **Browsers and native apps authenticate differently.** Browsers move to an `HttpOnly` session cookie. Native apps and API clients keep the `Authorization: Bearer` header, carrying a session token instead of a JWT (§4.2).
 - **Everything is on one host.** Live translation no longer uses a separate server.
 
 ### 2.3 Items still being confirmed
@@ -56,12 +58,11 @@ The following V1 features have no confirmed V2 equivalent yet. If your app depen
 
 | V1 feature | Status |
 |---|---|
-| `subscription` object in the sign-in response | No V2 equivalent documented |
 | LINE sign-in | Uses a browser redirect flow, not the ID-token call in §4.3; details still being confirmed |
 | Which device model the code `000A` points to in production (G09NBA glasses and Bach firmware, §7.4) | Production data; ask whoever manages device models |
 
-### 2.4 Items confirmed by the API team
-These were open before. The API team answered them on 2026-10-07, and the answers were checked against the API source (`dev`, commit `685fd7a9b`).
+### 2.4 Resolved items
+These items were open in earlier versions of this guide. They were resolved on 2026-10-07, and each answer was checked against the API source (`dev`, commit `685fd7a9b`). The V1 `subscription` object was declared deprecated on 2026-11-28.
 
 | V1 feature | V2 answer | Details |
 |---|---|---|
@@ -75,6 +76,7 @@ These were open before. The API team answered them on 2026-10-07, and the answer
 | What happens after the user clicks the change-email confirmation link | A second link goes to the new address. The app session is kept | §6.6 |
 | Changing the password by email code while signed in | Not available. Use the password reset flow | §6.5 |
 | Legacy MBNetwork services (`4.216.186.250`, `10.1.12.32`) | Retired. Each has a V2 replacement | §5.6 |
+| `subscription` object in the V1 sign-in response | **Deprecated.** No V2 mapping: delete the code that reads it (ask the product owner first if a screen depends on it). V2 plans are a new feature with their own API: see the V2 subscription integration guide | §7.1 |
 
 ---
 
@@ -83,13 +85,13 @@ These were open before. The API team answered them on 2026-10-07, and the answer
 | Area | V1 | V2 |
 |---|---|---|
 | Base URL | `https://<host>/api/v1` | `https://<host>/v2` |
-| Credential | JWT access token + refresh token | Session token (server-side session) |
-| Browser auth | `Authorization` header | Session cookie |
-| Mobile / API auth | `Authorization: Bearer <JWT>` | `Authorization: Bearer <session token>` |
-| Session length | Short-lived JWT, refreshed by the client | 7 days, renewed automatically with use |
-| Token refresh | `POST /auth/refresh` | None |
-| Logout | Client discards the token | Server ends the session immediately |
-| Sessions per user | Unlimited | One phone per account (when the app sends `x-install-id`) |
+| Credential (all clients) | JWT access token + refresh token | Opaque session token for a server-side session. It isn't a JWT and can't be decoded |
+| Auth: browser apps | `Authorization` header | `HttpOnly` session cookie, sent with `credentials: "include"`. No `Authorization` header |
+| Auth: native apps / API clients | `Authorization: Bearer <JWT>` | `Authorization: Bearer <session token>` |
+| Session length (all clients) | Short-lived JWT, refreshed by the client | 7 days, extended by the server while in use |
+| Token refresh (all clients) | `POST /auth/refresh` | None. No refresh token and no refresh call (§4.6) |
+| Logout (all clients) | Client discards the token | Server ends the session immediately |
+| Sessions per user (native apps) | Unlimited | One phone per account (when the app sends `x-install-id` at sign-in) |
 | Field naming | Mixed (camelCase and snake_case) | camelCase in REST bodies |
 | Ids | Integers (users, devices, firmware) | UUID strings (users still have a numeric `glassUserId`) |
 | Errors | Several formats | One format: `{ "error": { "code", "status", "message", "details" } }` |
@@ -111,17 +113,35 @@ These were open before. The API team answered them on 2026-10-07, and the answer
 - Logout didn't end the token on the server; the client just deleted it.
 
 ### 4.2 V2
-- Signing in creates a **session on the server** and returns a **session token**.
-- How to present the session:
+Signing in creates a **session on the server** and returns an opaque **session token**. Browsers and native apps hold and send that session in different ways, so each has its own flow below. Don't mix the two: a browser app never sends an `Authorization` header, and a native app never relies on a browser cookie.
 
-  | Client | Send |
-  |---|---|
-  | Mobile app / server / script | `Authorization: Bearer <session token>` |
-  | Browser | The session cookie, set automatically by the sign-in response |
-
-- Sessions last **7 days** and are extended automatically while in use. There is **no refresh token and no refresh call**.
-- The server can end a session at any time (sign-out, password reset, account deletion, another phone signing in). The next request then returns `401`.
+**Both kinds of client**
+- Sessions last **7 days**. When a session is used, the server extends it (at most once a day). The token itself doesn't change, so there is nothing new to store.
+- There is **no refresh token and no refresh call**. `/v2/auth/refresh-token` exists, but it refreshes a linked Google/Apple provider token, not the app session. Don't use it as a replacement for V1 `/auth/refresh`.
+- The server can end a session at any time (sign-out, password reset, account deletion, another phone signing in). The next request then returns `401`; send the user to sign-in.
 - V2 also has a JWT endpoint (`GET /v2/auth/token`), but **that JWT is not accepted** by `/v2` endpoints. Always use the session token.
+
+**Browser apps**
+
+| Step | What to do |
+|---|---|
+| Sign in | Call the sign-in endpoint with `credentials: "include"`. The response sets the session cookie (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS). Store nothing yourself |
+| Requests | Send every request with `credentials: "include"`. Don't send an `Authorization` header |
+| Origin | Your origin must be on the V2 allowlist (§9.1). Other origins get no credentialed CORS response |
+| WebSockets | The cookie (same site) or a one-time `?ticket=` (§9.2) |
+| Sign-out | `POST /v2/auth/sign-out` with `credentials: "include"`. The server ends the session and clears the cookie |
+
+**Native apps and API clients**
+
+| Step | What to do |
+|---|---|
+| Sign in | Read the session token from the `set-auth-token` header (or `token` in the body) and keep it in secure storage (§4.3) |
+| Requests | Send `Authorization: Bearer <session token>` on every request |
+| `x-install-id` | Send it on every sign-in so the one-phone rule applies (§4.3) |
+| WebSockets | The `Authorization` header, or a one-time `?ticket=` (§9.2). Socket.IO `/live-agent` accepts only the header |
+| Sign-out | Remove the push token, then `POST /v2/auth/sign-out` with the Bearer header (§4.5) |
+
+An app built on the Better Auth Expo client (`@better-auth/expo`) lets that client send the session as a cookie on its own `/v2/auth/*` calls. The server accepts either, so this is fine. For every other native or API client, use the Bearer header.
 
 ### 4.3 Login migration
 
@@ -488,7 +508,7 @@ POST /v2/devices/bind
 |---|---|
 | `mac_ble` | `macAddress` |
 | `mac_bt` | `macAddressBt` |
-| `model` | `modelCode` (last 4 hex digits only: `0215000A` → `000A`) |
+| `model` | `modelCode` (last 4 hex digits only, converted by your app: `0215000A` → `000A`) |
 | `device_token` | `deviceToken` |
 | `firmware_ver` | `firmwareVersion` |
 | `serial` | `serialNumber` |
@@ -496,7 +516,7 @@ POST /v2/devices/bind
 | `os` | `os` |
 
 - **Removed:** `cloud_token`, `claim`, `device_type`, `request_configuration_sn`, and the `Idempotency-Key` header. Send `modelCode` (the model code the glasses report over BLE, e.g. `000A`) in place of `device_type`. The server ignores unknown fields.
-- **`modelCode` format: exactly 4 uppercase hex digits**, e.g. `0000`, `000A`, `0007`. V1 sent `model` with the advertisement's `02 15` prefix (`0215000A`); send only the **last 4 digits** (`000A`). The server only trims and upper-cases the code, then needs an exact match in its model-code list: `0215000A`, `0x000A` or `A` link to no model, and the firmware check then returns `unknown-model`. Known codes: `0000` Bach, `0002` Picasso, `0003` Mozart, `0004` Handel, `0005` G12X1, `0007` G07S5 (Ultra), `0008` G12S0, `0009` G07S3, `000A` G09, `0100` Ring.
+- **`modelCode` format: exactly 4 uppercase hex digits**, e.g. `0000`, `000A`, `0007`. **Your app converts the value before calling bind; the API does not.** V1 sent `model` as the BLE advertisement value with its `02 15` prefix (`0215000A`). Drop the prefix and send only the next **4 digits** (`000A`). The ThinkAR SDK already reports `modelCode` in this form. If you call the API directly, convert it yourself. The server only trims and upper-cases the code, then needs an exact match in its model-code list: `0215000A`, `0x000A` or `A` link to no model, and the firmware check then returns `unknown-model`. Known codes: `0000` Bach, `0002` Picasso, `0003` Mozart, `0004` Handel, `0005` G12X1, `0007` G07S5 (Ultra), `0008` G12S0, `0009` G07S3, `000A` G09, `0100` Ring.
 - Only `macAddress` is required. `deviceToken` must be 1–20 digits.
 - `macAddress` accepts any format (`aa-bb-cc-dd-ee-ff`, `aabbccddeeff`, …).
 - V2 has **no** `UNSUPPORTED_MODEL`. A bind never fails because of the model. An unknown model code is saved without a model, so staff can fix it later. The client only sees it as `status: "unknown-model"` from the firmware check (§7.4).
@@ -650,7 +670,7 @@ set-auth-token: <session token>
 | `profile.id` (integer) | `user.glassUserId` from `GET /v2/auth/get-session` |
 | `refreshToken`, `expiresIn`, `expiresAt`, `token_type` | removed |
 | `user_role` | removed (`user.role` is for staff accounts only) |
-| `subscription` | see §2.3 |
+| `subscription` | removed: deprecated, no V2 mapping (§2.4). V2 plans: `GET /v2/me/subscription`, in the V2 subscription integration guide |
 
 Social and email-code sign-in follow the same pattern: `access_token` → `token`, and the refresh and expiry fields are removed.
 
@@ -682,7 +702,7 @@ Social and email-code sign-in follow the same pattern: `access_token` → `token
 | V1 field | V2 |
 |---|---|
 | `name` | `name`. Change it with `POST /v2/auth/update-user { name }` |
-| `img` | `image`. Change it with `POST /v2/auth/update-user { image }`. There is **no** upload endpoint, so `image` can only be a URL the app already has |
+| `img` | `image`. Change it with `POST /v2/auth/update-user { image }`, where `image` is a URL. To upload a photo file, `PUT /v2/me/avatar` takes the raw image (JPEG, PNG or WebP, up to 2 MB) and answers `{ avatarUrl }`, a short-lived link you must not store. The upload doesn't change `image` (V2 inventory §C.2) |
 | `phone` | Not available. V2 has no phone flow for mobile |
 | `birthday`, `gender` | Kept in the database from V1, but no API returns or changes them |
 | `height`, `weight`, `bg_image`, `language` | Not in V2 |
@@ -1170,7 +1190,7 @@ Socket.IO `/live-agent` accepts **only** the `authorization` header.
 | `password` (change password) | `newPassword` (+ `currentPassword`) |
 | `mac_ble` | `macAddress` |
 | `mac_bt` | `macAddressBt` |
-| `model` | `modelCode` (last 4 hex digits only: `0215000A` → `000A`) |
+| `model` | `modelCode` (last 4 hex digits only, converted by your app: `0215000A` → `000A`) |
 | `device_token` | `deviceToken` |
 | `firmware_ver` | `firmwareVersion` |
 | `serial` | `serialNumber` |
