@@ -435,7 +435,7 @@ Server → client:
 | `{type:"error", message, code?, retryAfterMs?}` | `code`: `service_error`, `config_error`, `rate_limited` |
 
 ### C.10 Plans and subscriptions
-Full flow, examples and rules: **the V2 subscription integration guide** (`v2-subscription-integration-guide.md`).
+Full flow, examples and rules: **the V2 subscription integration guide** (`v2-subscription-integration-guide.md`). Store and portal set-up: **the V2 subscription admin guide** (`v2-subscription-admin-guide.md`).
 
 **Model:**
 - Every app that sells plans has an **app key**. The sign-in's `x-app-key` header picks the app for the whole session; no key is AiLENS (`ailens`). An unknown key refuses the sign-in with `400 APP_KEY_INVALID`.
