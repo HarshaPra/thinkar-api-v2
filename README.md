@@ -1,6 +1,15 @@
-# ThinkAR API V1 → V2 Migration Skill
+# ThinkAR API V2 Skill
 
-Rules and reference material for AI coding agents that migrate a client app (iOS, Android, web or API client) from ThinkAR API V1 to API V2.
+Rules and reference material for AI coding agents that work on a client app (iOS, Android, React Native/Expo, web or API client) against ThinkAR API V2. It covers two tasks:
+
+| Task | What the agent does |
+|---|---|
+| **A. Migrate V1 → V2** | Moves an app off `/api/v1` (JWT + refresh, terminals, separate translation host) onto `/v2` (session token, devices, one host) |
+| **B. Add V2 subscriptions** | Adds plans and in-app purchases to AiLENS or a partner app: `x-app-key` sign-in, `x-device-id`, `/v2/me/plans`, `/v2/me/subscription`, App Store and Google Play purchases, restore, usage, and the server's refusals |
+
+The skill picks the task from the codebase and the request (`SKILL.md` §0). An app on V1 that also wants subscriptions gets A first, then B.
+
+> **Renamed.** This skill was `thinkar-api-v1-to-v2-migration` (folder `v2-migration-skill/`, Cursor rule `thinkar-v2-migration.mdc`). If you installed the old one, delete it and install this one. Its migration rules are unchanged, apart from the V1 `subscription` object, which is now deprecated.
 
 The same instructions ship in three formats, so every agent reads the same rules:
 
@@ -8,8 +17,17 @@ The same instructions ship in three formats, so every agent reads the same rules
 |---|---|
 | `SKILL.md` | Claude Code (Agent Skills format). **Source of truth** |
 | `AGENTS.md` | OpenAI Codex, and any agent that follows the `AGENTS.md` convention (e.g. Gemini CLI, Aider, Copilot agents, Windsurf) |
-| `.cursor/rules/thinkar-v2-migration.mdc` | Cursor |
-| `references/*.md` | All of them: the full migration guide, analysis, V1 inventory, V2 inventory, OTA tool |
+| `.cursor/rules/thinkar-api-v2.mdc` | Cursor |
+| `references/` | All of them (below) |
+
+| Reference | Task |
+|---|---|
+| `references/v2-technical-inventory.md` | Both: how V2 works |
+| `references/migration/api-v1-to-v2-migration-guide.md` | A: the migration guide (primary) |
+| `references/migration/v1-to-v2-migration-analysis.md` | A: field-by-field diffs |
+| `references/migration/v1-api-endpoints.md` | A: how V1 works |
+| `references/migration/ota-tool-v2.md` | A: the internal OTA tool only |
+| `references/subscriptions/v2-subscription-integration-guide.md` | B: the subscription guide (primary) |
 
 ## Install
 
@@ -17,42 +35,53 @@ The same instructions ship in three formats, so every agent reads the same rules
 Copy the folder into a skills directory:
 ```bash
 # for one project
-mkdir -p <project>/.claude/skills && cp -R v2-migration-skill <project>/.claude/skills/thinkar-api-v1-to-v2-migration
+mkdir -p <project>/.claude/skills && cp -R thinkar-api-v2-skill <project>/.claude/skills/thinkar-api-v2
 # or for every project
-mkdir -p ~/.claude/skills && cp -R v2-migration-skill ~/.claude/skills/thinkar-api-v1-to-v2-migration
+mkdir -p ~/.claude/skills && cp -R thinkar-api-v2-skill ~/.claude/skills/thinkar-api-v2
 ```
-Claude loads the skill automatically when the task matches. You can also ask: "use the thinkar-api-v1-to-v2-migration skill".
+Claude loads the skill automatically when the task matches. You can also ask: "use the thinkar-api-v2 skill".
 
 ### Codex (and other AGENTS.md agents)
 ```bash
-cp -R v2-migration-skill <project>/v2-migration-skill
+cp -R thinkar-api-v2-skill <project>/thinkar-api-v2-skill
 ```
-- If the project has **no** `AGENTS.md`, copy it to the root: `cp <project>/v2-migration-skill/AGENTS.md <project>/AGENTS.md`.
+- If the project has **no** `AGENTS.md`, copy it to the root: `cp <project>/thinkar-api-v2-skill/AGENTS.md <project>/AGENTS.md`.
 - If the project **already has** an `AGENTS.md`, add this line to it:
-  `For the ThinkAR API V1 → V2 migration, follow v2-migration-skill/AGENTS.md.`
+  `For ThinkAR API V2 work (V1 → V2 migration, or adding subscriptions), follow thinkar-api-v2-skill/AGENTS.md.`
 
 ### Cursor
 ```bash
-cp -R v2-migration-skill <project>/v2-migration-skill
-mkdir -p <project>/.cursor/rules && cp <project>/v2-migration-skill/.cursor/rules/thinkar-v2-migration.mdc <project>/.cursor/rules/
+cp -R thinkar-api-v2-skill <project>/thinkar-api-v2-skill
+mkdir -p <project>/.cursor/rules && cp <project>/thinkar-api-v2-skill/.cursor/rules/thinkar-api-v2.mdc <project>/.cursor/rules/
 ```
-- The rule is "agent requested" (`alwaysApply: false`): Cursor attaches it when the task mentions the migration.
-- To force it, mention `@thinkar-v2-migration` in chat, or set `alwaysApply: true`.
+- The rule is "agent requested" (`alwaysApply: false`): Cursor attaches it when the task mentions the migration or subscriptions.
+- To force it, mention `@thinkar-api-v2` in chat, or set `alwaysApply: true`.
 
 ### Any other model or tool
 Paste or attach `AGENTS.md` (plain Markdown, no tool-specific syntax) and the `references/` folder.
 
 ## Updating
-1. Edit the docs in `migrate-doc/md files/`, and `SKILL.md` here if the rules change.
+1. Edit the docs in `migrate-doc/docs/` (same layout as `references/`), and `SKILL.md` here if the rules change.
 2. Run:
    ```bash
-   python3 scripts/sync.py "../md files"   # copies the 5 docs into references/ and regenerates AGENTS.md + the Cursor rule
+   python3 scripts/sync.py          # copies every doc from ../docs into references/ and regenerates AGENTS.md + the Cursor rule
    ```
-3. Never edit `AGENTS.md` or the `.mdc` file by hand. They are generated.
+   It warns about any file in `references/` that has no source doc.
+3. Never edit `references/`, `AGENTS.md` or the `.mdc` file by hand. They are generated.
+4. Rebuild the HTML handbook: `cd ../html/build && npm install && npm run build`.
+5. Keep each doc's "Checked against" line up to date with the API commit you checked.
 
 ## What the skill makes the agent do
+**A. Migrate V1 → V2**
 1. Find every V1 touchpoint (search patterns are included).
 2. Map each one using the verified endpoint matrix. Unmapped items are never invented.
 3. Migrate in a fixed order: configuration → auth → error parser → user → devices → firmware → app update → live agent → live translation.
-4. Leave `TODO(v2-migration)` for the open items (SKILL.md §7.1), instead of guessing, and apply the answers for the resolved items (§7.2).
+4. Leave `TODO(v2-migration)` for the open items (`SKILL.md` §A7.1), instead of guessing, and apply the answers for the resolved items (§A7.2).
 5. Build, lint and test, then finish with a standard migration report.
+
+**B. Add V2 subscriptions**
+1. Find the store, plan and header touchpoints, and settle whether the app is AiLENS or a partner app.
+2. Add the sign-in and device headers, the error codes, and the plan and usage state.
+3. Build the plans screen and the purchase flow: check → payment sheet → send to the server → finish only after the server's OK, with launch replay and restore.
+4. Handle the server's refusals on HTTP, Socket.IO and WebSockets.
+5. Leave `TODO(v2-subscriptions)` for missing set-up values (keys, product IDs), then build, lint, test and report, including the store set-up still to do.
