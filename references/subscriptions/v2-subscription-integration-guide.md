@@ -2,9 +2,7 @@
 
 How to add ThinkAR plans and subscriptions to an app that already uses API V2: AiLENS, or a partner's glasses app. It covers signing in for the right app, selling plans through the App Store and Google Play, showing what the user has left, and handling the server's refusals.
 
-> **Checked against:** the API source, branch `feat/subscription-module`, commit `e44ff5d83` (2026-11-28), which is going into `dev`. The sample code follows the store test app (`thinkar-mono/store-test-app`, `expo-iap` 6.5).
->
-> **Your app must already be on V2** (session token, `/v2` paths, string ids, `error.code` parsing). If it still calls `/api/v1`, migrate it first: see the migration guide. The V1 sign-in `subscription` object is deprecated and has no V2 mapping. Don't port it; build on this guide instead.
+The store and portal set-up (store products, keys, notifications, plans) is in the **V2 Subscription Admin Guide**.
 
 ---
 
@@ -93,28 +91,24 @@ The server answers "what may this user use, in this app, on these glasses, right
 
 ## 3. Before You Start
 
-### 3.1 What you get from us (per environment)
+### 3.1 What your admin sets up first
+Your app can't sell anything until the store and portal set-up is done. Your store admin and the ThinkAR super-admin do it, following the **V2 Subscription Admin Guide**:
+- **App Store Connect:** the subscription groups (one per set of glasses) and products, Family Sharing off, the In-App Purchase key, and the App Store Server Notifications URLs.
+- **Play Console:** the subscriptions and base plans, our service account invited, and the real-time notifications topic.
+- **ThinkAR portal:** the app registered, both store keys uploaded, the store connection showing Connected, and the plans published.
+
+Two things need you: **a build with the store library** for Play Console (Google enables subscriptions only after one is uploaded), and **a separate test app** (its own bundle ID and package) for dev, QA and staging.
+
+### 3.2 What you get from your admin (per environment)
 | Item | Notes |
 |---|---|
 | API base URL | `https://<host>`; REST under `/v2` |
 | App key | Partner apps only. AiLENS sends none |
-| Google Play topic name | For real-time developer notifications |
-| Each plan's code | Shown in `GET /v2/me/plans` |
+| Each plan's code and store products | `GET /v2/me/plans` returns them too |
 
-### 3.2 What you give us
-- **App Store:** each plan's product ID.
-- **Google Play:** each plan's product ID **and** base plan ID.
-- We attach them to the plans in our portal. A product we don't know is refused with `STORE_PRODUCT_UNKNOWN`.
+A product that isn't on a published plan is refused with `STORE_PRODUCT_UNKNOWN`. Ask your admin to add it.
 
-### 3.3 Store setup (your App Store Connect and Play Console)
-- **App Store: one subscription group per set of glasses:** one group for each glasses model's plans, and one group for the plans that work on any glasses. Plans in one group replace each other; that's how Apple upgrades and downgrades. `GET /v2/me/plans` returns the group for each plan (`apple.group`).
-- **App Store: turn Family Sharing off** on every product. A family-shared purchase isn't served (restore reports it as `ignored`).
-- **App Store Server Notifications, version 2:** set **both** the production and sandbox URLs to `<API base URL>/v2/webhooks/app-store`.
-- **Google Play real-time developer notifications:** use the topic name we gave you. They reach us at `/v2/webhooks/google-play`.
-- **Use a separate app for testing.** Test and staging builds use their own bundle ID and package, pointed at our test server.
-- **Your live app's sandbox URL points at our live server too.** Apple's reviewers buy with sandbox accounts in your live app. If their renewals go anywhere else, the reviewer loses access mid-review.
-
-### 3.4 Which store environments each server takes
+### 3.3 Which store environments each server takes
 | Our environment | Accepts |
 |---|---|
 | Production | App Store / Play **production and sandbox** purchases (sandbox for Apple's reviewers) |
@@ -122,7 +116,7 @@ The server answers "what may this user use, in this app, on these glasses, right
 
 A sandbox purchase that would end or replace a real (production) plan is refused with `STORE_SANDBOX_CONFLICT`.
 
-### 3.5 Libraries
+### 3.4 Libraries
 - React Native / Expo: `expo-iap` (used by the store test app). It wraps StoreKit 2 and Play Billing.
 - Native iOS: StoreKit 2. Native Android: Google Play Billing Library.
 - You don't need any server-side store library: our server does every store call.
@@ -543,11 +537,9 @@ Users cancel in the store's subscription settings. Give them a **Manage subscrip
 ## 12. Complete Checklist
 
 **Set-up**
+- [ ] Store and portal set-up done by your admin (the admin guide's end-to-end test passes).
 - [ ] Partner app: app key per environment received and configured.
-- [ ] Product IDs (and Google base plans) sent to us and attached to plans.
-- [ ] App Store: one subscription group per set of glasses; Family Sharing off.
-- [ ] App Store Server Notifications v2: production **and** sandbox URL → `<API>/v2/webhooks/app-store`.
-- [ ] Google real-time developer notifications on our topic.
+- [ ] A build with the store library uploaded to Play Console.
 - [ ] Separate test app (bundle ID / package) pointed at our test server.
 
 **Sign-in and headers**

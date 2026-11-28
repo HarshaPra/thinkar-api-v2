@@ -1,6 +1,6 @@
 ---
 name: thinkar-api-v2
-description: Build a client app (iOS, Android, React Native/Expo, web or API client) on ThinkAR API V2. Two tasks. (1) Migrate from API V1 (/api/v1, JWT + refresh token, terminals, separate translation host) to V2 (/v2, session token, devices, one host). (2) Add V2 plans and subscriptions for AiLENS or a partner glasses app, covering x-app-key sign-in, x-device-id, /v2/me/plans, /v2/me/subscription, App Store and Google Play purchases (StoreKit 2, Play Billing, expo-iap), restore, usage, and the server's refusals (SUBSCRIPTION_*, STORE_*, subscription_refused, service_refused, close 4402). Use when code calls /api/v1/..., auth/refresh, terminals/*, the /live-agent Socket.IO namespace or ws/translate_v2; when the user asks to migrate, port or upgrade to API V2; or when the user asks to add, sell, show, restore or test subscriptions, plans, in-app purchases, quotas or usage limits.
+description: Build a client app (iOS, Android, React Native/Expo, web or API client) on ThinkAR API V2. Two tasks. (1) Migrate from API V1 (/api/v1, JWT + refresh token, terminals, separate translation host) to V2 (/v2, session token, devices, one host). (2) Add V2 plans and subscriptions for AiLENS or a partner glasses app, covering x-app-key sign-in, x-device-id, /v2/me/plans, /v2/me/subscription, App Store and Google Play purchases (StoreKit 2, Play Billing, expo-iap), restore, usage, and the server's refusals (SUBSCRIPTION_*, STORE_*, subscription_refused, service_refused, close 4402). Use when code calls /api/v1/..., auth/refresh, terminals/*, the /live-agent Socket.IO namespace or ws/translate_v2; when the user asks to migrate, port or upgrade to API V2; or when the user asks to add, sell, show, restore or test subscriptions, plans, in-app purchases, quotas or usage limits, or asks about the store set-up (Apple .p8 key, Google service account, product IDs).
 ---
 
 # ThinkAR API V2
@@ -25,7 +25,8 @@ If you can't tell, ask the user which task they want.
 | `references/migration/v1-to-v2-migration-analysis.md` | A | Field-by-field diffs, breaking changes, the "Needs manual review" list |
 | `references/migration/v1-api-endpoints.md` | A | V1 behavior only: what the old code was calling |
 | `references/migration/ota-tool-v2.md` | A (OTA tool only) | The internal OTA firmware tool (Android and iOS). Read it only when the codebase is the OTA tool |
-| `references/subscriptions/v2-subscription-integration-guide.md` | B | **Primary source for subscriptions.** Concepts, set-up, the purchase flow, restore, usage, refusals, checklist, troubleshooting |
+| `references/subscriptions/v2-subscription-integration-guide.md` | B | **Primary source for subscriptions.** Concepts, the purchase flow, restore, usage, refusals, checklist, troubleshooting |
+| `references/subscriptions/v2-subscription-admin-guide.md` | B (set-up only) | The human set-up in App Store Connect, Play Console, Google Cloud and the ThinkAR portal: products, the Apple .p8 key, the Google service account, notifications, registering the app and its plans. Use it to tell the user what set-up is still needed, and to answer where a value comes from (bundle ID, Apple ID, Issuer ID, Key ID, package name, product and base plan IDs). Never do these steps in code |
 
 If two documents disagree, the task's **primary source** wins (the migration guide for A, the subscription guide for B). Then report the conflict to the user.
 
@@ -458,8 +459,9 @@ These add to the core rules (§1).
 9. **Amounts are strings.** Parse them as big integers. `quota: null` means unlimited, not zero.
 10. **Don't auto-reconnect** after Socket.IO `subscription_refused` or WebSocket close `4402`.
 11. **Never call staff APIs** (`/v2/admin/subscriptions/*`) or the store webhooks (`/v2/webhooks/*`) from an app.
-12. **Never invent set-up values:** app keys, product IDs, base plan IDs, subscription groups. Ask the user; leave a `TODO(v2-subscriptions): needs value — <what>` until you have them.
-13. **A third-party billing service** (RevenueCat, Adapty, Qonversion, …) that checks receipts itself doesn't fit this flow: our server must verify every purchase. Don't wire both. Mark it `TODO(v2-subscriptions): needs manual review — third-party billing` and ask.
+12. **Never invent set-up values:** app keys, product IDs, base plan IDs, subscription groups. Ask the user; leave a `TODO(v2-subscriptions): needs value — <what>` until you have them. Where each value comes from: admin guide §1.3.
+13. **Never put store keys in the app.** The Apple `.p8` and the Google service account JSON belong to our server only: a super-admin uploads them in the ThinkAR portal. If you find one in the codebase, stop and tell the user (it must be revoked).
+14. **A third-party billing service** (RevenueCat, Adapty, Qonversion, …) that checks receipts itself doesn't fit this flow: our server must verify every purchase. Don't wire both. Mark it `TODO(v2-subscriptions): needs manual review — third-party billing` and ask.
 
 ## B2. Workflow
 
@@ -482,6 +484,7 @@ Then settle, and ask the user what you can't find:
 - Which platforms and which store library.
 - The product IDs (and Google base plan IDs) for each plan.
 - Any client-side gating to remove (ask first, core rule 3).
+- **Is the store and portal set-up done?** If not, the code can still be written, but nothing can be bought until the admin guide's steps are done. Say so in the report.
 
 ### Step 2: Build, in this order
 1. **Configuration:** the app key per environment (partner apps), in one place.
@@ -500,7 +503,7 @@ Then settle, and ask the user what you can't find:
 - Add tests for the purchase rules: no sheet when `check` refuses; finish only after `200`; nothing finished on `503`; unfinished purchases re-sent on launch; one send per purchase at a time; restore sends at most 20 per store. The store test app's `src/lib/purchase-flow.ts` and its tests are a working model.
 - Test the header builder: `x-app-key` on sign-in, `x-device-id` when paired, no `x-install-id` in a partner app.
 - Run the project's build, lint and tests. Fix anything you broke.
-- Walk through the checklist in guide §12, and list the store set-up items (guide §3) the user still has to do.
+- Walk through the checklist in guide §12, and list the set-up the user still has to do, from the admin guide (§1.2 lists every step and who does it).
 
 ### Step 4: Report
 End with the report format in §B4.
@@ -589,8 +592,8 @@ End with:
 ### Needs a value or manual review
 - <file>:<line> — <TODO(v2-subscriptions) item> — <what is missing>
 
-### Store set-up still to do (guide §3)
-- <e.g. App Store Server Notifications v2 URLs, Family Sharing off, product IDs sent to ThinkAR>
+### Set-up still to do (admin guide)
+- <e.g. App Store Server Notifications v2 URLs (admin guide §3.6), service account invited in Play Console (§5.4), plans published in the portal (§6.6)>
 
 ### Verification
 - Build: <pass/fail> · Lint: <pass/fail> · Tests: <pass/fail, counts>

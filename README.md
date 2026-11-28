@@ -28,6 +28,7 @@ The same instructions ship in three formats, so every agent reads the same rules
 | `references/migration/v1-api-endpoints.md` | A: how V1 works |
 | `references/migration/ota-tool-v2.md` | A: the internal OTA tool only |
 | `references/subscriptions/v2-subscription-integration-guide.md` | B: the subscription guide (primary) |
+| `references/subscriptions/v2-subscription-admin-guide.md` | B: the store and portal set-up (for people, not code) |
 
 ## Install
 
