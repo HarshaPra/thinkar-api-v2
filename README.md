@@ -9,7 +9,7 @@ Rules and reference material for AI coding agents that work on a client app (iOS
 
 The skill picks the task from the codebase and the request (`SKILL.md` §0). An app on V1 that also wants subscriptions gets A first, then B.
 
-> **Renamed.** This skill was `thinkar-api-v1-to-v2-migration` (folder `v2-migration-skill/`, Cursor rule `thinkar-v2-migration.mdc`). If you installed the old one, delete it and install this one. Its migration rules are unchanged, apart from the V1 `subscription` object, which is now deprecated.
+> **Renamed.** This skill was `thinkar-api-v1-to-v2-migration` (folder `v2-migration-skill/`, Cursor rule `thinkar-v2-migration.mdc`). If you installed the old one, see "Moving from the old skill" below. Its migration rules are unchanged, apart from the V1 `subscription` object, which is now deprecated.
 
 The same instructions ship in three formats, so every agent reads the same rules:
 
@@ -32,7 +32,51 @@ The same instructions ship in three formats, so every agent reads the same rules
 
 ## Install
 
-### Claude Code
+### With the `skills` CLI (recommended)
+You need Node.js (`node --version`, `npm --version`). From the root of your project, run:
+```bash
+npx skills add https://github.com/ThinkAR-PTE-LTD/v2-migration-skill --skill thinkar-api-v2
+```
+1. Choose the coding agent(s) to install it for (Claude Code, Codex, Cursor, …).
+2. Choose **Symlink** (recommended) or **Copy**.
+3. Wait for the message that the skill was installed.
+
+Useful flags:
+
+| Flag | What it does |
+|---|---|
+| `-g`, `--global` | Install for your user (every project), not just this project |
+| `-a <agent>` | Pick the agent without the prompt, e.g. `-a claude-code`. Repeat it for more agents |
+| `-y`, `--yes` | Skip the confirmation prompts |
+
+```bash
+# Example: Claude Code only, every project, no prompts
+npx skills add https://github.com/ThinkAR-PTE-LTD/v2-migration-skill --skill thinkar-api-v2 -g -a claude-code -y
+```
+
+Then open your coding agent and ask it to "use the thinkar-api-v2 skill" (see `ThinkAR_API_V2_Skill_Guide.html` for ready-made prompts).
+
+### Update the skill
+The skill changes when the API changes, so update it before you start a new migration or subscription task.
+```bash
+npx skills check                    # is a newer version out? (shows the diff link)
+npx skills update thinkar-api-v2    # update this skill to the latest version
+```
+- `npx skills update` with no name updates every installed skill.
+- Add `-g` if you installed it with `-g`, so it updates the global copy.
+- `npx skills list` shows what is installed, and from where.
+
+### Moving from the old skill
+The skill used to be called `thinkar-api-v1-to-v2-migration`. `update` doesn't follow a renamed skill, so remove the old one and add the new one:
+```bash
+npx skills remove thinkar-api-v1-to-v2-migration
+npx skills add https://github.com/ThinkAR-PTE-LTD/v2-migration-skill --skill thinkar-api-v2
+```
+Use the same `-g` / `-a` flags you used the first time. Then run `npx skills list` and check that only `thinkar-api-v2` is listed.
+
+### Without the CLI
+
+#### Claude Code
 Copy the folder into a skills directory:
 ```bash
 # for one project
@@ -42,7 +86,7 @@ mkdir -p ~/.claude/skills && cp -R thinkar-api-v2-skill ~/.claude/skills/thinkar
 ```
 Claude loads the skill automatically when the task matches. You can also ask: "use the thinkar-api-v2 skill".
 
-### Codex (and other AGENTS.md agents)
+#### Codex (and other AGENTS.md agents)
 ```bash
 cp -R thinkar-api-v2-skill <project>/thinkar-api-v2-skill
 ```
@@ -50,7 +94,7 @@ cp -R thinkar-api-v2-skill <project>/thinkar-api-v2-skill
 - If the project **already has** an `AGENTS.md`, add this line to it:
   `For ThinkAR API V2 work (V1 → V2 migration, or adding subscriptions), follow thinkar-api-v2-skill/AGENTS.md.`
 
-### Cursor
+#### Cursor
 ```bash
 cp -R thinkar-api-v2-skill <project>/thinkar-api-v2-skill
 mkdir -p <project>/.cursor/rules && cp <project>/thinkar-api-v2-skill/.cursor/rules/thinkar-api-v2.mdc <project>/.cursor/rules/
@@ -58,10 +102,10 @@ mkdir -p <project>/.cursor/rules && cp <project>/thinkar-api-v2-skill/.cursor/ru
 - The rule is "agent requested" (`alwaysApply: false`): Cursor attaches it when the task mentions the migration or subscriptions.
 - To force it, mention `@thinkar-api-v2` in chat, or set `alwaysApply: true`.
 
-### Any other model or tool
+#### Any other model or tool
 Paste or attach `AGENTS.md` (plain Markdown, no tool-specific syntax) and the `references/` folder.
 
-## Updating
+## Maintaining the skill (for its authors)
 1. Edit the docs in `migrate-doc/docs/` (same layout as `references/`), and `SKILL.md` here if the rules change.
 2. Run:
    ```bash
