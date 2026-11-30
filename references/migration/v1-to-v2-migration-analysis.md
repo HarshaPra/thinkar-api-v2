@@ -25,7 +25,7 @@ This document is the analysis behind the developer migration guide. It lists exa
 | Session state | Stateless JWT | Server-side; ended by sign-out, a password reset, account deletion, or a newer phone sign-in | V2 §A.5–A.6 |
 | Expiration | `expiresIn` / `expiresAt` returned. The client refreshes before expiry | 7 days, **sliding** (extended daily with use). No expiry fields to track | V1 §2 · V2 §A.6 |
 | Refresh | `POST /auth/refresh` `{code: refresh_token}`, returns a new refresh token each time | **None** | V1 §3 · V2 §A.6 |
-| Extra auth headers | none | `x-install-id` (UUID per install) on sign-in, which enables one phone per account | V2 §A.5, D.4 |
+| Extra auth headers | none | `x-app-key` (the app's key) on every sign-in, from every app; and, from AiLENS only, `x-install-id` (UUID per install), which enables one phone per account | V2 §A.5, D.4 |
 | Unauthorized (HTTP) | `401 {statusCode, message: "Unauthorized"}` | `401 {error:{code:"UNAUTHENTICATED", status, message}}`. Also `401 ACCOUNT_DELETED_BY_ADMIN` and `403 AUTH_MUST_CHANGE_PASSWORD` | V1 §2 · V2 §A.11, A.6 |
 | Unauthorized (real-time) | Not described in V1 §8/§9 beyond token checks | WS close `4401`; Socket.IO `connect_error`; `session_revoked` mid-call | V2 §A.11, E.4 |
 | Rate limits | Not described in V1 docs | Per-endpoint limits on auth; `429 RATE_LIMITED` + `retry-after` | V2 §A.12 |
@@ -56,8 +56,9 @@ V2 uses **cookies for browsers** and a **Bearer session token for native and ser
 
 5. Read the token from the `set-auth-token` response header, or the body `token`. They're different strings (signed vs plain), but both work as Bearer. Store **one** in secure storage and use it consistently.
 6. Keep sending `Authorization: Bearer <token>`. Only the token's origin changes.
-7. Generate and persist one UUID per install. Send it as `x-install-id` on sign-in requests.
-8. On logout:
+7. Send `x-app-key: <app key>` on every sign-in request (AiLENS: `ailens`; other apps: their key from the portal's **Subscriptions → Apps**). The no-key fallback is being removed.
+8. AiLENS only: generate and persist one UUID per install. Send it as `x-install-id` on sign-in requests.
+9. On logout:
    1. `DELETE /v2/me/push-token` **first**, if push is registered. After sign-out it would return `401`.
    2. `POST /v2/auth/sign-out`.
    3. Clear local state.
@@ -70,8 +71,8 @@ V2 uses **cookies for browsers** and a **Bearer session token for native and ser
 
 **Real-time**
 
-9. Socket.IO `/live-agent`: put the **V2 session token** in the `authorization` handshake header (V2 §C.7).
-10. Raw WebSockets: use the header or cookie, or a one-time `?ticket=` from `GET /v2/auth/one-time-token/generate`. `?token=` is rejected in production, and the V1 `auth_token` query param isn't read (V1 §9 · V2 §F.2).
+10. Socket.IO `/live-agent`: put the **V2 session token** in the `authorization` handshake header (V2 §C.7).
+11. Raw WebSockets: use the header or cookie, or a one-time `?ticket=` from `GET /v2/auth/one-time-token/generate`. `?token=` is rejected in production, and the V1 `auth_token` query param isn't read (V1 §9 · V2 §F.2).
 
 ---
 
@@ -144,13 +145,13 @@ Change types: **Same** · **Changed** (same purpose and path pattern, different 
 | Endpoint | V1 request | V2 request | Added | Removed | Renamed | Headers |
 |---|---|---|---|---|---|---|
 | Sign-up | `{email, password, displayName, phone?}` | `{email, password, name}` | — | `phone` | `displayName`→`name` | — |
-| Sign-in | `{email, password}` | `{email, password, rememberMe?}` | `rememberMe` (optional) | — | — | add `x-install-id` |
+| Sign-in | `{email, password}` | `{email, password, rememberMe?}` | `rememberMe` (optional) | — | — | add `x-app-key`; `x-install-id` (AiLENS) |
 | Social | `{provider, idToken: "<jwt>", nonce?}` | `{provider, idToken: {token, nonce?, accessToken?}}` | `idToken.accessToken` (optional) | — | `idToken`→`idToken.token`; `nonce`→`idToken.nonce` | add `x-install-id` |
 | Refresh | `{code}` | — | — | whole call | — | — |
 | Sign-out | (none) | (none) | — | — | — | V2 token in `Authorization` / cookie |
 | Send code | `{email}` | `{email, type}` | `type` (required) | — | — | — |
 | Verify sign-up code | `{email, token, type:"signup"}` | `{email, otp}` | — | `type` | `token`→`otp` | — |
-| Code sign-in | `{email, token, type:"magiclink"\|"email"}` | `{email, otp}` | — | `type` | `token`→`otp` | add `x-install-id` |
+| Code sign-in | `{email, token, type:"magiclink"\|"email"}` | `{email, otp}` | — | `type` | `token`→`otp` | add `x-app-key`; `x-install-id` (AiLENS) |
 | Request reset | `{email}` | code: `{email}` · link: `{email, redirectTo?}` | `redirectTo` (link flow) | — | — | — |
 | Reset with code | V1: `verify-otp {email, token, type:"recovery"}` then `update-password {password, refresh_token?}` + Bearer | `{email, otp, password}` | — | `type`, `refresh_token`, Bearer | `token`→`otp` | no auth header needed |
 | Change password | `{password, refresh_token?}` + Bearer | `{currentPassword, newPassword, revokeOtherSessions?}` | `currentPassword`, `revokeOtherSessions` | `refresh_token` | `password`→`newPassword` | — |
@@ -416,7 +417,7 @@ References: V1 §3 · V2 §E.2–E.3.
   - Replace JWT + refresh token storage with **one session token** from `set-auth-token`, kept in secure storage.
   - Keep the `Authorization: Bearer` header.
   - Delete the refresh logic. On `401`, return to sign-in.
-- **New headers:** send `x-install-id` (persisted UUID) on sign-in. Optionally send `x-timezone` and the `x-client-*` headers.
+- **New headers:** send `x-app-key` (the app's key) on sign-in, from every app; AiLENS also sends `x-install-id` (persisted UUID). Optionally send `x-timezone` and the `x-client-*` headers.
 - **Lifecycle**
   - Register push with `PUT /v2/me/push-token`. Remove it **before** calling sign-out.
   - Check `GET /v2/me/device-removals` on foreground.
@@ -488,7 +489,8 @@ Each of these breaks an unmodified V1 client:
 - [ ] Remove V1 access/refresh token storage, the refresh call and refresh timers.
 - [ ] Mobile/API: store the V2 session token from `set-auth-token` and send it as `Authorization: Bearer`.
 - [ ] Web: remove the `Authorization` header and use cookies with `credentials: "include"`.
-- [ ] Mobile: generate and persist `x-install-id`; send it on sign-in.
+- [ ] Every app: send `x-app-key` on sign-in.
+- [ ] AiLENS: generate and persist `x-install-id`; send it on sign-in.
 - [ ] Implement sign-in (email, social with the `idToken` object, email code), sign-up (`name`, 12-char passwords) and sign-up code verification.
 - [ ] Implement password reset (code or link), change password (`currentPassword`) and change email (link).
 - [ ] Implement sign-out: `DELETE /v2/me/push-token` **first**, then `POST /v2/auth/sign-out`, then clear local state.

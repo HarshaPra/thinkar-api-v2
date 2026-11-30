@@ -39,7 +39,7 @@ Each section below starts with who does it.
 | Issuer ID | `57246542-96fe-1a63-e053-0824d011072a` | App Store Connect → Integrations | ThinkAR | Portal: **Issuer ID** |
 | Key ID | `2X9R4HXF34` | App Store Connect → Integrations | ThinkAR | Portal: **Key ID** |
 | In-App Purchase key | `SubscriptionKey_2X9R4HXF34.p8` | App Store Connect → Integrations (download once) | ThinkAR, by a secure channel | Portal: **Upload Apple key** |
-| Subscription group | `Ultra glasses` | App Store Connect | — | Stays in App Store Connect; `GET /v2/me/plans` reports it |
+| Subscription group | `Ultra glasses` | App Store Connect | — | Stays in App Store Connect. One per set of glasses models (§3.3); the server's `apple.group` key says which plans share one |
 | Apple product ID | `com.partner.ultra.monthly` | App Store Connect | ThinkAR | Portal plan: **Apple product ID** |
 | Android package | `com.partner.app` | Play Console / the app's `applicationId` | ThinkAR | Portal: **Android package** |
 | Google product ID | `ultra` | Play Console | ThinkAR | Portal plan: **Google product ID** |
@@ -84,12 +84,17 @@ Our server runs in several environments (dev, QA, staging, production). Each sto
 The app record must exist first: **Apps** → **+** → **New App**, with the bundle ID registered in your developer account.
 
 ### 3.3 Create the subscription groups
-Plans in one group replace each other: that's how a user upgrades or downgrades. Our server needs **one group per set of glasses**:
+Plans in one group replace each other: that's how a user upgrades or downgrades. Our server treats plans with **exactly the same glasses models** as one store subscription, so you need **one group per set of models**:
 
-| Group | Holds |
-|---|---|
-| One per glasses model you sell model-only plans for (e.g. `Ultra glasses`) | That model's plans |
-| One for plans that work on any glasses (e.g. `All glasses`) | The all-models plans |
+| Group | Holds | `apple.group` the server reports |
+|---|---|---|
+| One for plans that work on any glasses (e.g. `All glasses`) | The all-models plans | `all-models` |
+| One per glasses model you sell model-only plans for (e.g. `Ultra glasses`) | That model's plans | That model's id |
+| One per **combination** of models, if a plan covers several (e.g. `G09 + Ultra`) | Plans with exactly those models | The model ids, sorted, joined with commas |
+
+- `apple.group` (in `GET /v2/me/plans`) is a key, not the group's name in App Store Connect. **Every plan with the same key must be in the same App Store group**, and plans with different keys in different groups. Check it after you publish the plans (§6.6).
+- A user can hold one plan per glasses model, so a G09 plan and an Ultra plan (two groups) can both be held. An all-models plan can't be held beside any other.
+- Name the groups after the glasses (users see the localized name in their subscription settings).
 
 **Steps:** **Apps** → select the app → sidebar **Monetization** → **Subscriptions** → **+** next to Subscription Groups → enter a **Reference Name** → **Create**. Under the group, add a **Localization** (display name shown to users).
 
@@ -272,7 +277,12 @@ Everything here is under **Subscriptions** in the portal, separately in each env
 - Fill in **all three Apple fields, or none**, and only with an iOS bundle ID.
 - **In production, an Apple plan can't be published until the three Apple fields are filled in.** In other environments a plan can be tried before Apple is set up.
 - Registering an app or adding a plan needs no reason. **Every change to an existing app or plan asks for one**, which goes in the audit log.
-- For **AiLENS**, don't register a new app: open **AiLENS** → edit → fill in the bundle ID, package and Apple fields for this environment.
+- For **AiLENS**, don't register a new app: open **AiLENS** → edit → fill in the bundle ID, package and Apple fields for this environment. Its key is `ailens`.
+
+**Every app that signs users in needs an app**, including apps that sell nothing, such as the **OTA tool** or another internal tool. Sign-ins without a key still count as AiLENS for now, but that fallback is being removed: after that, an app without a key can't sign in.
+1. **Subscriptions** → **Apps** → **Register app**. For an app that sells nothing, fill in only **Name** and **Key**: leave the store and Apple fields empty, and publish no plans. An app with no published plan isn't limited at all.
+2. Copy the **Key** and give it to the app's developers, or to the coding agent doing the work. They add it to the app as `x-app-key`.
+3. Register the app, with the same key, in **every** environment (dev, QA, staging, production) **before** a build that sends the key ships there. A key that isn't registered in an environment refuses every sign-in with `APP_KEY_INVALID`.
 
 ### 6.2 Upload the Apple key
 Open the app → **Store connection** → **Upload Apple key** → choose the `.p8` from §3.5.
@@ -322,7 +332,10 @@ Open the app → **New plan**. The wizard has five steps:
 
 - **Free plans:** one for every model, plus at most one per model. A user with no other plan gets the free plan for their glasses' model, or else the all-models one.
 - **One paid plan per subscription product:** the Apple product, and the Google product + base plan, belong to one plan.
-- **Groups and models must match:** put a model-only plan's Apple product in that model's group (§3.3), and an all-models plan's product in the all-models group.
+- **Groups and models must match:** put a model-only plan's Apple product in that model's group (§3.3), and an all-models plan's product in the all-models group. After publishing, `GET /v2/me/plans` shows each plan's `apple.group` key: plans with the same key must share an App Store group.
+- **A plan is for glasses models, never for one pair.** A model plan covers every pair of those models the user owns, and they share its quota. Unbinding glasses doesn't end a plan.
+- **Which plan changes users can make:** a paid plan can only be swapped for one with exactly the same models, in the same store (an Apple group upgrade, or Google's replace flow). Moving between a model plan and an all-models plan, or to the other store, is refused until the old plan ends. Keep that in mind when you split plans by model: a user can't upgrade from "G09 Basic" to an all-models "Pro" in one step.
+- **Model plans need devices with a model.** Glasses whose device record has no model get only all-models plans. Check the device models on the **Devices** page.
 - **Reference price** is for staff only. The apps always show the store's own price.
 - The plan's **services and amounts** are what the server meters. See the services list in the integration guide §2.3.
 - **Once an app has a published plan, its limits are worked out.** An app with no published plan isn't limited at all.
@@ -336,7 +349,7 @@ Give the app's developers:
 - Each plan's **code**, and which store products it uses.
 - The link to the V2 Subscription Integration Guide.
 
-AiLENS needs no app key.
+AiLENS's key is `ailens`; its developers already have it.
 
 ### 6.8 Turn on the limits
 Open the app → edit → **Enforce limits**. Off, the numbers are worked out and shown, but nothing is refused. Turn it on when the plans are tested.

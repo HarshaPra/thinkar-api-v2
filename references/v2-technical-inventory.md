@@ -438,8 +438,8 @@ Server → client:
 Full flow, examples and rules: **the V2 subscription integration guide** (`v2-subscription-integration-guide.md`). Store and portal set-up: **the V2 subscription admin guide** (`v2-subscription-admin-guide.md`).
 
 **Model:**
-- Every app that sells plans has an **app key**. The sign-in's `x-app-key` header picks the app for the whole session; no key is AiLENS (`ailens`). An unknown key refuses the sign-in with `400 APP_KEY_INVALID`.
-- An app has a free plan (no subscription row), paid plans (App Store / Google Play) and staff-given plans (`manual`). A plan is for every glasses model or for some models only; a user holds at most one plan per set of glasses.
+- Every app has an **app key** (AiLENS: `ailens`; partner apps and internal tools such as the OTA tool: their own, from the portal's **Subscriptions → Apps**). The sign-in's `x-app-key` header picks the app for the whole session. An unknown key refuses the sign-in with `400 APP_KEY_INVALID`. A sign-in with no key still counts as AiLENS, but that fallback is being removed: every app must send its key.
+- An app has a free plan (no subscription row), paid plans (App Store / Google Play) and staff-given plans (`manual`). A plan is for glasses **models** (every model, or some), never for one pair; a user holds at most one plan per model, so plans that share a model can't both be held. A model plan counts all use on glasses of its models the user owns now; an all-models plan counts the user's own use. Unbinding glasses doesn't end a plan.
 - Services: `agent_live`, `translation_live`, `transcription_live` (milliseconds), `agent_live_tokens` (tokens), `photo_translate`, `teleprompter`, `ai_photo` (count). Quotas reset per UTC `day` or per `month`. Amounts are strings.
 - The glasses count only when the user owns them: `x-device-id` on REST, `device_mac` on live sessions.
 
@@ -447,7 +447,7 @@ Full flow, examples and rules: **the V2 subscription integration guide** (`v2-su
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| GET | `/v2/me/plans` | — | `{ plans: [ { id, code, name, description, billingPeriod, deviceModelIds, replaces, services: [ { code, quota, resetPeriod, unit } ], apple: { productId, group, blocked } \| null, google: { productId, basePlanId, blocked } \| null } ] }`. No price: show the store's |
+| GET | `/v2/me/plans` | — | `{ plans: [ { id, code, name, description, billingPeriod, deviceModelIds, replaces, services: [ { code, quota, resetPeriod, unit } ], apple: { productId, group (a key: `all-models` or the sorted model ids; plans with the same key share an App Store group), blocked } \| null, google: { productId, basePlanId, blocked } \| null } ] }`. No price: show the store's |
 | GET | `/v2/me/subscription` | — | `{ at, kind: plan \| blocked \| unrestricted, enforced, deviceId, plan, subscription, services: [ { code, unit, resetPeriod, quota, used, left, windowStart, windowEnd } ], livePlans, cancelNeeded, reason, unrestrictedWhy }` |
 | POST | `/v2/me/subscription/account-token` | — | `{ accountToken }` (UUID; Apple `appAccountToken`, Google `obfuscatedAccountId`) |
 | POST | `/v2/me/subscription/check` | `{ store: apple \| google, productId, basePlanId? }` | `{ accountToken, replaces }`. Call just before the payment sheet |
@@ -536,8 +536,8 @@ The session object shows the main fields; other session and user fields may be p
 |---|---|---|
 | `Authorization: Bearer <token>` | Native clients, protected routes | Session |
 | `Content-Type: application/json` | Requests with a body | — |
-| `x-install-id` | Recommended on sign-in (AiLENS) | UUID per install; enables "one phone per account". **Partner apps must not send it**: it isn't kept apart per app, so it would sign the user out of AiLENS |
-| `x-app-key` | Partner apps, on every call that creates a session | The app whose plans apply. None = AiLENS. Unknown → `400 APP_KEY_INVALID`. Only native apps can send it (not on the CORS list) |
+| `x-install-id` | Recommended on sign-in (**AiLENS only**) | UUID per install; enables "one phone per account". **Every other app (partner apps, internal tools) must not send it**: it isn't kept apart per app, so it would sign the user out of AiLENS |
+| `x-app-key` | **Every app**, on every call that creates a session | The app whose plans apply. AiLENS: `ailens`; others: their key from **Subscriptions → Apps**. Unknown → `400 APP_KEY_INVALID`. No key still counts as AiLENS, but that fallback is being removed. Browsers can't send it yet (not on the CORS list) |
 | `x-device-id` | Once glasses are paired, on every REST call | The device UUID of the glasses in use. Counts only when the user owns them; a bad or unknown id is ignored, never an error |
 | `x-timezone` | Optional | IANA time zone (e.g. `Asia/Colombo`); display hint for device history and firmware reports |
 | `x-client-brand`, `x-client-model`, `x-client-os` | Optional | Phone details for audit history (max 64 chars each) |
@@ -623,7 +623,7 @@ Only `/readyz` and `/health` differ: on `503` they return `{ db, status }`.
 ### F.1 Mobile / native apps
 1. Sign in (§A.3). Store the token from the **`set-auth-token` header** (or the body `token`).
 2. Send `Authorization: Bearer <token>` on every protected call, including the Socket.IO handshake header.
-3. AiLENS: send **`x-install-id: <uuid>`** (one per install, persisted) on sign-in requests. Partner apps: send **`x-app-key`** on sign-in instead, and no `x-install-id`.
+3. Every app: send **`x-app-key: <app key>`** on every sign-in request (AiLENS: `ailens`). AiLENS also sends **`x-install-id: <uuid>`** (one per install, persisted); every other app sends no `x-install-id`.
    - Once glasses are paired, send `x-device-id` on every REST call (plans can depend on the glasses model).
 4. There is **no refresh step**. On `401` (`UNAUTHENTICATED` or `ACCOUNT_DELETED_BY_ADMIN`), send the user to sign-in.
 5. On sign-out: `DELETE /v2/me/push-token` **first**, then `POST /v2/auth/sign-out`.
