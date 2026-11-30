@@ -44,9 +44,10 @@ After that, the stores tell our server about renewals, failed payments, cancella
 | **Paid plan** | Bought in the App Store or Google Play | `apple` / `google` |
 | **Staff-given plan** | Assigned by our staff in the portal | `manual` |
 
-- A plan can be for **every glasses model** (`deviceModelIds: []`) or only for **some models**. A model-only plan applies only on glasses of that model that the user **owns**.
-- A user can hold **one plan per set of glasses** in an app. Two plans that would cover the same glasses overlap: starting one ends the other. A plan for every model overlaps all of them.
-- An app can have one free plan for every model, and one per model.
+- A plan is for a **glasses model**, never for one particular pair. It covers **every model** (`deviceModelIds: []`) or only **some models**. A model-only plan applies only on glasses of those models that the user **owns**.
+- A user can hold **one plan per glasses model** in an app, for example a G09 plan beside an Ultra plan. Two plans that share a model overlap and can't both be held. A plan for every model overlaps all of them.
+- An app can have one free plan for every model, plus one per model.
+- Device-based plans in full: §11.
 
 ### 2.3 Services, units and quotas
 A plan lists the services it includes, each with a quota (or unlimited) and a reset period. A service the plan leaves out is **not included**.
@@ -93,7 +94,7 @@ The server answers "what may this user use, in this app, on these glasses, right
 
 ### 3.1 What your admin sets up first
 Your app can't sell anything until the store and portal set-up is done. Your store admin and the ThinkAR super-admin do it, following the **V2 Subscription Admin Guide**:
-- **App Store Connect:** the subscription groups (one per set of glasses) and products, Family Sharing off, the In-App Purchase key, and the App Store Server Notifications URLs.
+- **App Store Connect:** the subscription groups (one per glasses model, plus one for all-models plans) and products, Family Sharing off, the In-App Purchase key, and the App Store Server Notifications URLs.
 - **Play Console:** the subscriptions and base plans, our service account invited, and the real-time notifications topic.
 - **ThinkAR portal:** the app registered, both store keys uploaded, the store connection showing Connected, and the plans published.
 
@@ -144,7 +145,7 @@ x-app-key: <your app key>
 - The key is saved with the session and used for every later request. You may send it on other calls too (the store test app does), but only the sign-in counts.
 - **An unknown key refuses the sign-in** with `400 APP_KEY_INVALID`, and no session is created. It's a set-up error: check the key and the environment. Never show it to the user as a password problem.
 - **Changing the key needs a new sign-in.** An existing session keeps its app.
-- **A missing key in a partner app is a silent bug.** The user signs in fine, but counts as AiLENS and gets AiLENS's plans. Test it (§11).
+- **A missing key in a partner app is a silent bug.** The user signs in fine, but counts as AiLENS and gets AiLENS's plans. Test it (§12).
 - **Browsers can't send it** (it isn't on the CORS allowlist). A browser session always counts as AiLENS. Plans are sold through the mobile stores, so this only matters for showing usage on the web.
 
 **`x-install-id`:**
@@ -191,7 +192,7 @@ if (pairedDeviceId) headers.set("x-device-id", pairedDeviceId);
         { "code": "agent_live", "quota": "36000000", "resetPeriod": "month", "unit": "milliseconds" },
         { "code": "ai_photo",   "quota": null,       "resetPeriod": "day",   "unit": "count" }
       ],
-      "apple":  { "productId": "com.partner.pro.monthly", "group": "all-glasses", "blocked": null },
+      "apple":  { "productId": "com.partner.pro.monthly", "group": "all-models", "blocked": null },
       "google": { "productId": "pro", "basePlanId": "monthly", "blocked": null }
     }
   ]
@@ -201,11 +202,11 @@ if (pairedDeviceId) headers.set("x-device-id", pairedDeviceId);
 | Field | Meaning |
 |---|---|
 | `billingPeriod` | `none`, `month` or `year` |
-| `deviceModelIds` | Empty: every model |
+| `deviceModelIds` | The glasses models it is for (the `modelId` values from `GET /v2/devices`). Empty: every model |
 | `services[].quota` | `null`: unlimited. A string amount in the service's unit |
 | `replaces` | The plans the user holds now that buying this one would end. Say so before they buy |
 | `apple` / `google` | `null`: not sold in that store. Show only the plans sold in the phone's store |
-| `apple.group` | The App Store subscription group (one per set of glasses) |
+| `apple.group` | **Not the App Store group's name.** A key the server builds from the plan's models: `"all-models"`, or the model ids sorted and joined with commas. Plans with the same key must be in the same App Store subscription group, and plans with different keys in different groups (admin guide §3.3). The app doesn't need it to buy |
 | `google.basePlanId` | The base plan to buy inside the product |
 | `apple.blocked` / `google.blocked` | Set when buying would be refused: `STORE_PLAN_OVERLAP` or `STORE_SANDBOX_CONFLICT`. Show why and don't offer the Buy button |
 
@@ -238,7 +239,7 @@ Google adds `"basePlanId": "monthly"`.
 | Answer | What to do |
 |---|---|
 | `200 { accountToken, replaces }` | Open the payment sheet with `accountToken` (§6.2). `replaces` lists the plans it would end |
-| `409 STORE_PLAN_OVERLAP` | The user already pays for a plan on these glasses, in either store. **Don't open the sheet.** Point them to their current plan |
+| `409 STORE_PLAN_OVERLAP` | The user already pays for a plan that shares a glasses model with this one, and it isn't the same store subscription (different models, or the other store; §10.2). **Don't open the sheet.** Point them to their current plan |
 | `409 STORE_SANDBOX_CONFLICT` | A test purchase would replace a real plan. Don't open the sheet |
 | `403 STORE_PLAN_NOT_FOR_DEVICE` | A one-model plan, and these aren't that model's glasses (or no glasses were named). Ask them to connect the right glasses |
 | `422 STORE_PRODUCT_UNKNOWN` | No plan sells this product in your app. A set-up error: check the product ID with us |
@@ -344,7 +345,7 @@ async function send(purchase: StorePurchase) {
 ```
 
 ### 6.5 Ask the user to cancel an old plan
-If `cancelNeeded` in our answer isn't empty, the user still pays for an older plan we can't stop (for example, a second paid plan for the same glasses got through in the other store). For each item:
+If `cancelNeeded` in our answer isn't empty, the user may still be charged for an older plan that a newer one replaced (for example, a second paid plan for the same glasses model got through in the other store). For a Google plan our server also asks Google to stop renewing it; an Apple plan only the user can cancel. For each item:
 - Show its `name` and the store (`apple` → "App Store", `google` → "Google Play").
 - Link to that store's subscription settings (`expo-iap`: `showManageSubscriptionsIOS()`; Google: `deepLinkToSubscriptions({ packageNameAndroid, skuAndroid })`).
 
@@ -420,7 +421,7 @@ A purchase with no account in our system, or whose account was deleted, becomes 
 | `plan` | The plan in force for these glasses. `isDefaultFree: true` is the free plan |
 | `subscription` | The held plan in force, with its quota month (`monthStart`, `monthEnd`). Renewal date: `expiresAt`. `null` on the free plan |
 | `services[]` | Per service: `used`, `left` and `quota` (`null` = unlimited) in the current window (`windowStart` inclusive, `windowEnd` exclusive) |
-| `livePlans[]` | Every plan the user holds now in this app, one per set of glasses. `inUse` marks the one for these glasses. Empty: the free plan |
+| `livePlans[]` | Every plan the user holds now in this app, at most one per glasses model, whatever glasses are named. `inUse` marks the one in force for the glasses named. Empty: the free plan |
 | `cancelNeeded[]` | §6.5 |
 | `reason` | When `kind` is `blocked`: `no_subscription`, `subscription_expired` or `plan_not_for_device` |
 | `unrestrictedWhy` | When `kind` is `unrestricted`: `app_not_found`, `app_inactive` or `no_published_plans` |
@@ -502,9 +503,15 @@ If your app uses the ThinkAR SDK for live sessions, make sure the refusal (the e
 Renewals, failed payments (`grace`, `on_hold`), cancellations, pauses, refunds and expiries reach our server from the stores. Your app doesn't track them. Refresh `GET /v2/me/subscription` on foreground and you'll see the result.
 
 ### 10.2 Changing plans
-- **Apple:** plans for the same glasses are in one subscription group. Buying another plan in the group upgrades or downgrades in place. Use the normal flow (§6).
+A paid plan can be swapped **only for a plan with exactly the same glasses models, in the same store**. That's one store subscription changing plan:
+- **Apple:** plans with the same models are in one subscription group (the same `apple.group`). Buying another plan in the group upgrades or downgrades in place. Use the normal flow (§6).
 - **Google:** two plans are two separate subscriptions. When `check` says `replaces` isn't empty and the old purchase is on this phone, **use Google's replace flow** with the old purchase token (§6.2), so Google ends the old one. A second, separate subscription would be charged as well. If the old purchase isn't on this phone (another Google account), buy plainly: our server cancels the old Google plan.
-- **Across stores:** `check` refuses an overlap (`STORE_PLAN_OVERLAP`). If one still gets through, the older plan shows in `cancelNeeded` (§6.5).
+
+`check` refuses every other change that overlaps a paid plan with `STORE_PLAN_OVERLAP`:
+- a G09-only plan to an all-models plan, or the other way round (the models differ)
+- a plan with the same models, bought in the other store
+
+For these, the user cancels the old plan in its store and buys the new one once it has ended (`expiresAt`). A **staff-given** plan never blocks a purchase: buying a paid plan replaces it. If an overlap still gets through, the older plan shows in `cancelNeeded` (§6.5).
 
 ### 10.3 Cancelling
 Users cancel in the store's subscription settings. Give them a **Manage subscription** link (`showManageSubscriptionsIOS()` / `deepLinkToSubscriptions`). A cancelled plan works until `expiresAt`.
@@ -515,7 +522,105 @@ Users cancel in the store's subscription settings. Give them a **Manage subscrip
 
 ---
 
-## 11. Testing
+## 11. Device-Based Plans
+
+A plan can be limited to one or more **glasses models**. This section is everything an app needs for that. If every plan in your app is for all models, you only need §11.2.
+
+### 11.1 How a plan covers glasses
+A plan belongs to a **glasses model**, never to one particular pair. The subscription has no device on it.
+
+| | All-models plan (`deviceModelIds: []`) | Model plan (`deviceModelIds: ["<model id>", …]`) |
+|---|---|---|
+| Covers | Any glasses, and no glasses at all | Only glasses of those models that the user owns |
+| Whose use counts toward it | The user's own use, on any glasses or none | **All** use on glasses of those models that the user owns now, by anyone (§11.3) |
+| Several pairs | One quota for everything | Two G09 pairs share one G09 quota |
+| Can be held beside | Nothing: it overlaps every other plan | Plans for other models (a G09 plan beside an Ultra plan) |
+
+- At most one paid or staff-given plan per model, so a pair of glasses is covered by at most one held plan.
+- An app can also have free plans per model (§11.8).
+
+### 11.2 Which glasses the server uses
+| Channel | How you name them |
+|---|---|
+| REST | `x-device-id: <device id>`, the `id` from `GET /v2/devices` |
+| Live agent, live translation | The `device_mac` query param |
+
+- The glasses count only if **the signed-in user owns them** (they're in `GET /v2/devices`). Otherwise they're treated as no glasses, never as an error.
+- **No glasses** (none named, or not owned): only all-models plans apply, and only all-models plans are offered.
+- **Glasses without a model** (`modelId: null` in `GET /v2/devices`): the same as no glasses. Staff set the model; a bind sets it from `modelCode` only when it matches a known model.
+
+### 11.3 Usage follows the glasses
+- A **model plan** counts all use on glasses of its models that the user owns **now**, whoever used them. So:
+  - two pairs of the same model share one quota;
+  - glasses bought second-hand keep this period's use: the new owner gets only what's left until the window resets.
+- An **all-models plan** (and the all-models free plan) counts the user's own use, on any glasses.
+- `GET /v2/me/subscription` already does this math. Show `used` and `left`; never add use up on the phone.
+
+### 11.4 Several glasses, and switching between them
+The plan in force depends on the glasses. Keep the plan state **per pair**, and when the user switches glasses:
+1. Put the new pair's id in `x-device-id`.
+2. Reload `GET /v2/me/subscription` and `GET /v2/me/plans` for that pair.
+3. Start new live sessions with the new pair's `device_mac`. A running session keeps the glasses it started with.
+
+Don't reuse one pair's plan or plans list for another pair: a model plan can apply on one and not the other.
+
+```ts
+// One plan state per pair: keyed by device id ("none" when no glasses).
+async function loadPlanFor(deviceId: string | null) {
+  api.setDeviceId(deviceId);                       // the header builder sends x-device-id
+  const [mine, offers] = await Promise.all([
+    api.get("/v2/me/subscription"),
+    api.get("/v2/me/plans"),
+  ]);
+  planState.set(deviceId ?? "none", { mine, offers });
+}
+```
+
+### 11.5 Showing which plan covers which glasses
+`livePlans` lists every plan the user holds, whatever glasses you named. To show the plan for each pair the user owns:
+
+```ts
+const { devices } = await api.get("/v2/devices", { query: { limit: 100 } });
+const { livePlans } = await api.get("/v2/me/subscription");
+
+const covers = (plan: LivePlan, device: Device) =>
+  plan.deviceModelIds.length === 0 ||
+  (device.modelId !== null && plan.deviceModelIds.includes(device.modelId));
+
+// At most one held plan covers a pair (plans that share a model can't both be held).
+const planForPair = (device: Device) => livePlans.find((p) => covers(p, device)) ?? null;
+// No held plan: the pair is on the free plan (call GET /v2/me/subscription with its x-device-id to see which).
+```
+
+- `inUse: true` marks the plan in force for the glasses in `x-device-id`. It doesn't tell you about other pairs.
+- **There's no public endpoint for model names.** Name the glasses your own way (the device `name`, or your own names for `modelCode`), and show a plan's models as "for your G09 glasses" rather than as ids.
+- A held model plan that covers **none** of the user's glasses (§11.7): show it on its own, with "No glasses of this model" and a **Manage subscription** link.
+
+### 11.6 Buying a model plan
+- **The glasses must be paired, owned and named** in `x-device-id`, on `GET /v2/me/plans`, on `check`, and on the purchase call (`/apple` or `/google`). Otherwise the answer is `STORE_PLAN_NOT_FOR_DEVICE`.
+- `GET /v2/me/plans` already lists only what these glasses can take: that model's plans and the all-models plans. Without glasses, only all-models plans.
+- Start the purchase from the screen of the glasses it's for, so the right `x-device-id` is sent all the way through.
+- Changing plans follows §10.2: only the same models, in the same store. Moving between a model plan and an all-models plan needs the old one cancelled and ended first.
+
+### 11.7 When glasses are removed or sold
+- Unbinding glasses (by the user, by staff, or by a factory reset) **doesn't touch the subscription**. A model plan stays live and the store keeps renewing it.
+- While the user owns no glasses of its models, it covers nothing: it's in `livePlans`, never `inUse`, and **not** in `cancelNeeded`.
+- Tell the user, and offer **Manage subscription** (§10.3) so they can cancel it in the store.
+- If they bind glasses of that model again (a new pair, or the same one), the plan applies again straight away.
+
+### 11.8 Free plans per model
+- An app has at most one free plan for all models, plus at most one free plan per model (no two per-model free plans share a model).
+- With no paid or staff-given plan, a pair gets its model's free plan first, then the all-models free plan.
+- So two pairs of different models can be on different free plans. Name the glasses in `x-device-id` to see the right one.
+
+### 11.9 Testing device-based plans
+- You don't need real glasses. Register a test MAC address on the portal's **Devices** page and bind it with `POST /v2/devices/bind { macAddress }`. Its `id` goes in `x-device-id`. The store test app's **Use test device** switch does exactly this.
+- Give the test device a model in the portal, so model plans apply.
+- Test: no glasses; a pair with no model; one model; two pairs of the same model (one quota); two models (two plans); switching pairs; unbinding a pair with a model plan.
+
+---
+
+## 12. Testing
 
 - **Use the store test app** (`thinkar-mono/store-test-app`) as a working reference: it signs in with an app key, binds a test device for `x-device-id`, loads plans, checks, buys, saves, finishes, restores and logs every call.
 - Test against our dev or QA server with **sandbox** purchases (Apple sandbox testers; Google license testers).
@@ -534,7 +639,7 @@ Users cancel in the store's subscription settings. Give them a **Manage subscrip
 
 ---
 
-## 12. Complete Checklist
+## 13. Complete Checklist
 
 **Set-up**
 - [ ] Store and portal set-up done by your admin (the admin guide's end-to-end test passes).
@@ -558,6 +663,13 @@ Users cancel in the store's subscription settings. Give them a **Manage subscrip
 - [ ] Google plan change uses the replace flow.
 - [ ] Restore button; `restored[]` results shown; rate limit respected.
 
+**Device-based plans** (if any plan is for some models only)
+- [ ] Plan state kept per pair of glasses; switching pairs updates `x-device-id` and reloads the plan and plans list (§11.4).
+- [ ] Each owned pair shows the plan that covers it, matched by `modelId` (§11.5).
+- [ ] Model plans are bought from the screen of those glasses, with their `x-device-id` (§11.6).
+- [ ] A held plan with no glasses of its models is explained, with a Manage subscription link (§11.7).
+- [ ] Tested with no glasses, a pair with no model, two pairs of one model, and two models (§11.9).
+
 **Usage and refusals**
 - [ ] `GET /v2/me/subscription` on open, foreground, after purchase/restore/refusal, glasses change.
 - [ ] Amounts parsed as big integers; time shown in minutes.
@@ -569,7 +681,7 @@ Users cancel in the store's subscription settings. Give them a **Manage subscrip
 
 ---
 
-## 13. Troubleshooting
+## 14. Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
@@ -578,6 +690,11 @@ Users cancel in the store's subscription settings. Give them a **Manage subscrip
 | The user is signed out of AiLENS when they sign in to a partner app | The partner app sends `x-install-id` | Remove it from the partner app |
 | A model-only plan is missing, or `STORE_PLAN_NOT_FOR_DEVICE` | No `x-device-id`, an id the user doesn't own, or other glasses | Send the owned device's id from `GET /v2/devices` |
 | `deviceId: null` in `GET /v2/me/subscription` | Same as above | Same as above |
+| A model plan doesn't apply on glasses of its model | The glasses have no model (`modelId: null`), or the user doesn't own them | Ask staff to set the device's model; check `GET /v2/devices` |
+| The wrong plan shows after switching glasses | Plan state reused from the other pair | Reload per pair (§11.4) |
+| `STORE_PLAN_OVERLAP` when moving from a G09 plan to an all-models plan | Different models can't swap in place | Cancel the old plan; buy the new one once it ends (§10.2) |
+| The user still pays for a plan after selling their glasses | Unbinding doesn't end a subscription | Show it (§11.7); the user cancels in the store |
+| Two pairs of one model use up the quota twice as fast | They share one model-plan quota | Expected (§11.3) |
 | `STORE_PRODUCT_UNKNOWN` | Product ID not attached to a plan, wrong app key, or the plan isn't published | Check with us |
 | `STORE_PURCHASE_INVALID` on QA / staging | A production purchase sent to a test server, or a purchase from another app | Use sandbox purchases on test servers, and the right build |
 | `STORE_SANDBOX_CONFLICT` | Testing with an account that holds a real plan | Test with an account that has no real plan |
@@ -591,7 +708,7 @@ Users cancel in the store's subscription settings. Give them a **Manage subscrip
 
 ---
 
-## 14. Common Mistakes
+## 15. Common Mistakes
 - Deciding access on the phone instead of letting the server answer.
 - Opening the payment sheet without `POST /v2/me/subscription/check`.
 - Buying without the account token, or with a token from another user or app.
@@ -603,6 +720,9 @@ Users cancel in the store's subscription settings. Give them a **Manage subscrip
 - Treating amounts as JS numbers, or `quota: null` as zero (it means unlimited).
 - A partner app forgetting `x-app-key`, or sending `x-install-id`.
 - Not sending `x-device-id`, so model-only plans never show.
+- Treating a plan as tied to one pair of glasses instead of a glasses model.
+- Reusing one pair's plan state for another pair after a switch.
+- Adding up usage on the phone instead of reading `used` and `left`.
 - A Google plan change without the replace flow.
 - Auto-reconnecting after `subscription_refused` or close `4402`.
 - Taking a photo yourself after `service_refused`.
@@ -611,9 +731,9 @@ Users cancel in the store's subscription settings. Give them a **Manage subscrip
 
 ---
 
-## 15. Reference
+## 16. Reference
 
-### 15.1 Endpoints
+### 16.1 Endpoints
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | GET | `/v2/me/plans` | — | `{ plans: PlanOffer[] }` |
@@ -628,7 +748,7 @@ Users cancel in the store's subscription settings. Give them a **Manage subscrip
 
 All `/v2/me/*` calls need the session (`Authorization: Bearer`) and take `x-device-id`. Full schemas: `GET /openapi.json` on each environment.
 
-### 15.2 Headers
+### 16.2 Headers
 | Header | Where | Purpose |
 |---|---|---|
 | `x-app-key` | Sign-in calls | The app whose plans apply (none = AiLENS) |
@@ -636,7 +756,7 @@ All `/v2/me/*` calls need the session (`Authorization: Bearer`) and take `x-devi
 | `device_mac` (query) | Live agent / translation handshake | The glasses in use |
 | `x-install-id` | Sign-in, **AiLENS only** | One phone per account |
 
-### 15.3 Error codes
+### 16.3 Error codes
 | Code | HTTP | Where | What the app does |
 |---|---|---|---|
 | `APP_KEY_INVALID` | 400 | Sign-in | Set-up error: fix the key |
@@ -653,7 +773,7 @@ All `/v2/me/*` calls need the session (`Authorization: Bearer`) and take `x-devi
 | `STORE_UNAVAILABLE` | 503 | Purchase, restore | Don't finish; retry later |
 | `RATE_LIMITED` | 429 | Restore | Honor `retry-after` |
 
-### 15.4 Real-time signals
+### 16.4 Real-time signals
 | Channel | Session refused or ended | One use refused, call goes on |
 |---|---|---|
 | Socket.IO `/live-agent` | `subscription_refused` `{ reason, message }`, then disconnect | `service_refused` `{ service, reason }` |

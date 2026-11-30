@@ -439,7 +439,7 @@ Full flow, examples and rules: **the V2 subscription integration guide** (`v2-su
 
 **Model:**
 - Every app that sells plans has an **app key**. The sign-in's `x-app-key` header picks the app for the whole session; no key is AiLENS (`ailens`). An unknown key refuses the sign-in with `400 APP_KEY_INVALID`.
-- An app has a free plan (no subscription row), paid plans (App Store / Google Play) and staff-given plans (`manual`). A plan is for every glasses model or for some models only; a user holds at most one plan per set of glasses.
+- An app has a free plan (no subscription row), paid plans (App Store / Google Play) and staff-given plans (`manual`). A plan is for glasses **models** (every model, or some), never for one pair; a user holds at most one plan per model, so plans that share a model can't both be held. A model plan counts all use on glasses of its models the user owns now; an all-models plan counts the user's own use. Unbinding glasses doesn't end a plan.
 - Services: `agent_live`, `translation_live`, `transcription_live` (milliseconds), `agent_live_tokens` (tokens), `photo_translate`, `teleprompter`, `ai_photo` (count). Quotas reset per UTC `day` or per `month`. Amounts are strings.
 - The glasses count only when the user owns them: `x-device-id` on REST, `device_mac` on live sessions.
 
@@ -447,7 +447,7 @@ Full flow, examples and rules: **the V2 subscription integration guide** (`v2-su
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| GET | `/v2/me/plans` | — | `{ plans: [ { id, code, name, description, billingPeriod, deviceModelIds, replaces, services: [ { code, quota, resetPeriod, unit } ], apple: { productId, group, blocked } \| null, google: { productId, basePlanId, blocked } \| null } ] }`. No price: show the store's |
+| GET | `/v2/me/plans` | — | `{ plans: [ { id, code, name, description, billingPeriod, deviceModelIds, replaces, services: [ { code, quota, resetPeriod, unit } ], apple: { productId, group (a key: `all-models` or the sorted model ids; plans with the same key share an App Store group), blocked } \| null, google: { productId, basePlanId, blocked } \| null } ] }`. No price: show the store's |
 | GET | `/v2/me/subscription` | — | `{ at, kind: plan \| blocked \| unrestricted, enforced, deviceId, plan, subscription, services: [ { code, unit, resetPeriod, quota, used, left, windowStart, windowEnd } ], livePlans, cancelNeeded, reason, unrestrictedWhy }` |
 | POST | `/v2/me/subscription/account-token` | — | `{ accountToken }` (UUID; Apple `appAccountToken`, Google `obfuscatedAccountId`) |
 | POST | `/v2/me/subscription/check` | `{ store: apple \| google, productId, basePlanId? }` | `{ accountToken, replaces }`. Call just before the payment sheet |
