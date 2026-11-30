@@ -120,12 +120,12 @@ Paste or attach `AGENTS.md` (plain Markdown, no tool-specific syntax) and the `r
 **A. Migrate V1 → V2**
 1. Find every V1 touchpoint (search patterns are included).
 2. Map each one using the verified endpoint matrix. Unmapped items are never invented.
-3. Migrate in a fixed order: configuration → auth → error parser → user → devices → firmware → app update → live agent → live translation.
+3. Migrate in a fixed order: configuration → auth (adding the app's `x-app-key`) → error parser → user → devices → firmware → app update → live agent → live translation.
 4. Leave `TODO(v2-migration)` for the open items (`SKILL.md` §A7.1), instead of guessing, and apply the answers for the resolved items (§A7.2).
 5. Build, lint and test, then finish with a standard migration report.
 
 **B. Add V2 subscriptions**
-1. Find the store, plan and header touchpoints, and settle whether the app is AiLENS or a partner app.
+1. Find the store, plan and header touchpoints, and settle which app it is and its app key.
 2. Add the sign-in and device headers, the error codes, and the plan and usage state.
 3. Build the plans screen and the purchase flow: check → payment sheet → send to the server → finish only after the server's OK, with launch replay and restore.
 4. Handle the server's refusals on HTTP, Socket.IO and WebSockets.

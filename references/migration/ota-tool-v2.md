@@ -72,11 +72,13 @@ iOS reference points (`OTA-iOS`, target `OTA`; plain CoreBluetooth, **not** the 
 
 | `SKILL.md` | OTA tool |
 |---|---|
+| Send `x-app-key` on every sign-in | **Same, with the OTA tool's own key** (not `ailens`). A ThinkAR super-admin registers the OTA tool as an app in each environment's portal (**Subscriptions** → **Apps** → **Register app**, name and key only, no plans) and gives you the **Key**. Keep it in the tool's config. Without it the tool's sign-ins count as AiLENS, and once the no-key fallback is removed they fail. An app with no published plan isn't limited, so the key never blocks a firmware run |
 | Send `x-install-id` on every sign-in (one phone per account) | **Don't send it.** Many station phones share one account. Only sessions that carry an install id sign out older phones (`auth/one-phone.ts`), so leaving it out keeps every phone signed in |
 | The user keeps the device after bind | **Release it** at the end of every run: report → server unbind → BLE unbind → remove bond (Android only; iOS can't) → sign out |
 | Pair only after `lookup` says `claimable` / `owned_by_me` | Same, but a non-claimable state ends the run with a message to the operator |
 | Firmware model chosen by the server | Same. The brand code is **app-side only**: it is never sent to the server, and it guards both the glasses' version and the offered release (§5, Firmware check) |
 | 401 → go to sign-in | The tool signs in itself: clear the session and sign in again once. Still no refresh flow |
+| `400 APP_KEY_INVALID` → set-up error | Stop with "The OTA tool isn't registered in this environment". Check the key, and that the app exists in that environment's portal |
 | `403 AUTH_MUST_CHANGE_PASSWORD` → change-password screen | The tool has no such screen. Stop with "The engineer account must change its password in the dashboard". Make sure the shared account is not on a temporary password before rollout |
 
 ---
@@ -85,7 +87,7 @@ iOS reference points (`OTA-iOS`, target `OTA`; plain CoreBluetooth, **not** the 
 
 | V1 | V2 | Notes |
 |---|---|---|
-| `POST /api/v1/auth/signin` | `POST /v2/auth/sign-in/email { email, password }` | Store the body `token` only, as Bearer |
+| `POST /api/v1/auth/signin` | `POST /v2/auth/sign-in/email { email, password }` + header `x-app-key: <OTA tool key>` | Store the body `token` only, as Bearer. No `x-install-id` |
 | `GET /api/v1/auth/refresh` | — | Remove. Delete refresh token, `expiresAt` and the pre-request refresh |
 | sign-in `user.session.userId` | `GET /v2/auth/get-session` → `user.id` (UUID), `user.glassUserId` (number) | |
 | hardcoded BLE user id | `user.glassUserId` | Sign in **before** pairing, so the id is known |
@@ -104,7 +106,7 @@ Base URL: one `https://<host>/v2` constant per environment.
 ## 4. Run flow
 
 ```
-1.  Sign in             POST /v2/auth/sign-in/email          → token
+1.  Sign in             POST /v2/auth/sign-in/email          → token   (x-app-key: <OTA tool key>)
 2.  Session             GET  /v2/auth/get-session            → user.glassUserId
 3.  Brand code          operator types it                    → firmware major (10 / 11 / 13 / 0)
 4.  Recover own crash   only the device id THIS phone saved  → report (if pending) + unbind it, then forget it
@@ -134,7 +136,9 @@ Base URL: one `https://<host>/v2` constant per environment.
 ## 5. Endpoint facts
 
 ### Sign-in and session
-- `POST /v2/auth/sign-in/email { email, password }`. No `x-install-id` (§2).
+- `POST /v2/auth/sign-in/email { email, password }`, with `x-app-key: <OTA tool key>`. No `x-install-id` (§2).
+- **Before the build ships, register the app in every environment** (dev, QA, staging, production) with the same key. A key that isn't registered there refuses every sign-in with `400 APP_KEY_INVALID`.
+- Never invent the key. Ask for it; until you have it, leave `TODO(v2-migration): needs value — OTA tool app key` and keep the tool building.
 - `GET /v2/auth/get-session` → `user.glassUserId`: a number the database assigns; nobody can set it.
 - `POST /v2/auth/sign-out` → `{ success: true }`.
 
@@ -232,6 +236,8 @@ Base URL: one `https://<host>/v2` constant per environment.
 ## 6. Common mistakes
 
 - Sending `x-install-id` from the tool (station phones sign each other out).
+- Signing in without `x-app-key`, or with AiLENS's key `ailens` (the tool's sign-ins then count as AiLENS; later they fail).
+- Shipping a build with the key before the OTA tool app is registered in that environment (every sign-in fails with `APP_KEY_INVALID`).
 - Pairing before sign-in, or with a hardcoded user id instead of `glassUserId`.
 - Unbinding every device in `GET /v2/devices` at start-up (it releases glasses other stations are updating).
 - Unbinding on the server before sending the history report.

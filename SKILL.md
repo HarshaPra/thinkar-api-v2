@@ -44,6 +44,12 @@ If two documents disagree, the task's **primary source** wins (the migration gui
 8. **Parse errors only from `error.code`.** Never branch on `message`. The envelope is `{ "error": { "code", "status", "message", "details?" } }`.
 9. **The server decides what the user may use.** Never gate a feature on the phone from cached plan data, a timer or a store receipt. Call the feature and handle the refusal.
 10. **Keep each base URL in one place**, and each header builder in one place.
+11. **Every app sends its app key at sign-in.** `x-app-key: <app key>` on every call that creates a session (email, social and email-code sign-in, and sign-up verification), in **every** app:
+    - AiLENS: `ailens`.
+    - Any other app (a partner app, or an internal tool such as the OTA tool): its own key. A ThinkAR super-admin registers the app in the portal (**Subscriptions → Apps → Register app**, in every environment) and gives the **Key** to the user. **Ask the user for it; never invent one.** Until you have it, leave the task's TODO marker (core rule 1), e.g. `TODO(v2-migration): needs value — app key`, and keep the app building.
+    - Keep the key in the app's configuration, in one place. A key not registered in an environment refuses every sign-in there (`400 APP_KEY_INVALID`).
+    - Today a sign-in with no key still counts as AiLENS, but that fallback is being removed: never leave the key out.
+    - Only AiLENS sends `x-install-id`. Every other app must not.
 
 ---
 
@@ -58,7 +64,8 @@ These add to the core rules (§1).
 4. **Don't add a refresh flow.** V2 has no refresh token and no refresh endpoint. Remove all V1 refresh code and expiry timers.
 5. **Never use the JWT from `GET /v2/auth/token`** as a credential. `/v2` endpoints only accept the session token.
 6. **Don't port the V1 `subscription` object.** It is deprecated and has no V2 mapping (§A7.2). Selling or showing plans on V2 is Part B, and only if the user asks for it.
-7. **The OTA tool is a separate case.** If the codebase matches "How to recognise it" in `references/migration/ota-tool-v2.md`, follow that file where it differs from this one.
+7. **Add the app key** (core rule 11). V1 apps never sent one, so every migration adds it, AiLENS included.
+8. **The OTA tool is a separate case.** If the codebase matches "How to recognise it" in `references/migration/ota-tool-v2.md`, follow that file where it differs from this one.
 
 ---
 
@@ -81,7 +88,7 @@ request_configuration_sn  claim_after_reset_allowed  imagelnfo  take_photo  take
 bg_image           birthday          height             weight             gender
 4.216.186.250      10.1.12.32        /api/v4            /api/v2/firmware   userSetup
 captcha            chat/completions  google/translate   upload/logs        0xE0000000
-subscription
+subscription       x-app-key          x-install-id
 ```
 Also find: the base-URL constants, the auth header builder, token storage, the error parser, and every model with integer `id` fields for users, devices or firmware.
 
@@ -91,7 +98,7 @@ Also find: the base-URL constants, the auth header builder, token storage, the e
 
 ### Step 3: Migrate, in this order
 1. Configuration: base URLs (§A3.1).
-2. Authentication: sign-in, token storage, headers, sign-out, 401 handling (§A3).
+2. Authentication: sign-in (with `x-app-key`), token storage, headers, sign-out, 401 handling (§A3).
 3. The error parser (§A5).
 4. User / profile.
 5. Devices.
@@ -135,7 +142,8 @@ Keep each base URL in **one** place. Remove the separate translation host.
 
 Rules for all sign-in calls:
 - **Token:** read the session token from the `set-auth-token` **response header** or the body `token`. They're **different strings** (signed vs plain); both are valid as Bearer. **Store exactly one** in secure storage and use only that one.
-- **`x-install-id` (mobile):** send it on **every** call that creates a session. It's a UUID generated once per install and persisted. This turns on "one phone per account": a newer phone signing in signs the older phones out. This is for AiLENS: a partner app must not send it (§B1).
+- **`x-app-key` (every app):** send the app's key on **every** call that creates a session (core rule 11). AiLENS: `ailens`; other apps: the key from the portal. `400 APP_KEY_INVALID` is a set-up error (the app isn't registered in that environment), not a wrong password.
+- **`x-install-id` (AiLENS only):** send it on **every** call that creates a session. It's a UUID generated once per install and persisted. This turns on "one phone per account": a newer phone signing in signs the older phones out. Every other app (partner apps, the OTA tool) must not send it.
 - **Passwords:** 12–128 characters. Update client-side validation.
 - **Sign-in response fields:** the V1 fields `accessToken`, `refreshToken`, `expiresIn`, `expiresAt`, `profile`, `user_role` and `subscription` no longer exist. Read the user from `GET /v2/me` or `GET /v2/auth/get-session`. Don't port `subscription`: it is deprecated (§A7.2).
 
@@ -403,6 +411,9 @@ End the migration with:
 ```
 ## V1 → V2 migration report
 
+### App
+- AiLENS | partner app | internal tool (OTA tool) · App key: <key, or TODO: ask for it from Subscriptions → Apps>
+
 ### Changed
 - <file>:<line> — <V1 call/field> → <V2 call/field>
 
@@ -418,6 +429,9 @@ End the migration with:
 ```
 
 ## A9. Common mistakes to avoid
+- Migrating sign-in without adding `x-app-key`, or giving a non-AiLENS app the key `ailens`.
+- Inventing an app key instead of asking for the one from **Subscriptions → Apps**.
+- Sending `x-install-id` from an app other than AiLENS.
 - Removing the push token **after** sign-out (it fails with `401`).
 - Treating sign-up `token: null` as an error.
 - Treating `400 AUTH_INVALID_OTP` as "signed out".
@@ -453,7 +467,7 @@ These add to the core rules (§1).
 3. **Finish the store transaction only after our `200`.** Apple `finish`, Google complete/acknowledge: never before. On any other answer leave it open.
 4. **Re-send unfinished purchases on every launch and after sign-in**, and send each purchase only once at a time (an in-flight map by purchase id).
 5. **Show the store's price**, never a hard-coded one. `GET /v2/me/plans` has no price.
-6. **Name the app at sign-in.** A partner app sends `x-app-key` on every call that creates a session and **never sends `x-install-id`**. AiLENS sends no key and keeps `x-install-id`.
+6. **Name the app at sign-in** (core rule 11). Every app sends `x-app-key`: AiLENS `ailens`, other apps their own key. Only AiLENS sends `x-install-id`.
 7. **Name the glasses.** `x-device-id: <device UUID>` on every REST call once glasses are paired. Live sessions use the `device_mac` query param.
 8. **A plan is for glasses models, not for one pair.** Keep plan state per pair, reload it when the user switches pairs, and never reuse one pair's plan for another. Match held plans to pairs by `modelId` (guide §11).
 9. **Google plan changes use the replace flow** with the old purchase token, when the old purchase is on the phone.
@@ -481,15 +495,15 @@ service_refused    4402                SUBSCRIPTION_      STORE_             sig
 Also find: the API header builder, every sign-in call, the error parser, the live agent socket and WebSocket close handlers, the paired-device state (its device UUID), and the sign-out function.
 
 Then settle, and ask the user what you can't find:
-- **AiLENS or a partner app?** A partner app needs its app key for each environment.
+- **Which app is it, and what is its key?** AiLENS: `ailens`. Any other app: ask the user for the key a super-admin copies from **Subscriptions → Apps** (registered in every environment).
 - Which platforms and which store library.
 - The product IDs (and Google base plan IDs) for each plan.
 - Any client-side gating to remove (ask first, core rule 3).
 - **Is the store and portal set-up done?** If not, the code can still be written, but nothing can be bought until the admin guide's steps are done. Say so in the report.
 
 ### Step 2: Build, in this order
-1. **Configuration:** the app key per environment (partner apps), in one place.
-2. **Sign-in headers:** `x-app-key` on every session-creating call (partner); remove `x-install-id` (partner). Handle `400 APP_KEY_INVALID` as a set-up error (guide §4.1).
+1. **Configuration:** the app key, in one place (core rule 11).
+2. **Sign-in headers:** `x-app-key` on every session-creating call, in every app; `x-install-id` only in AiLENS. Handle `400 APP_KEY_INVALID` as a set-up error (guide §4.1).
 3. **Device header:** `x-device-id` from the paired, owned device; none when unpaired (guide §4.2).
 4. **Error parser:** add the `SUBSCRIPTION_*`, `STORE_*` and `APP_KEY_INVALID` codes (§B3.5).
 5. **Plan and usage state:** `GET /v2/me/subscription` on open, foreground, after purchase or restore, after a refusal, and when the glasses change. Keep it per pair of glasses. Clear it on sign-out (guide §8, §11.4).
@@ -527,7 +541,7 @@ End with the report format in §B4.
 ### B3.2 Headers
 | Header | Who | When |
 |---|---|---|
-| `x-app-key` | Partner apps | Every call that creates a session. None = AiLENS. Browsers can't send it |
+| `x-app-key` | **Every app** (AiLENS: `ailens`) | Every call that creates a session. Required: the no-key fallback is being removed. Browsers can't send it yet |
 | `x-install-id` | **AiLENS only** | Sign-in. A partner app must not send it |
 | `x-device-id` | Everyone | Every REST call once glasses are paired. Counts only if the user owns them; bad ids are ignored, never errors |
 | `device_mac` (query) | Everyone | Live agent and live translation handshakes |
@@ -574,7 +588,7 @@ Reasons: `no_subscription`, `subscription_expired`, `plan_not_for_device`, `quot
 - Not re-sending unfinished purchases on launch; sending one purchase twice at once.
 - A hard-coded price.
 - Amounts as JS numbers; `quota: null` read as zero.
-- A partner app without `x-app-key` (its users silently get AiLENS's plans), or with `x-install-id` (it signs users out of AiLENS).
+- Any app without `x-app-key` (today its users silently get AiLENS's plans; later sign-in fails), or an app other than AiLENS with `x-install-id` (it signs users out of AiLENS).
 - No `x-device-id`, so model-only plans never show and `STORE_PLAN_NOT_FOR_DEVICE` appears.
 - Treating a plan as tied to one pair, or reusing one pair's plan state for another.
 - Showing `apple.group` as the App Store group's name.
@@ -591,7 +605,7 @@ End with:
 ## V2 subscriptions report
 
 ### App
-- AiLENS | partner app (<app key source per environment>) · Platforms: <iOS/Android> · Store library: <name>
+- AiLENS | partner app | internal tool · App key: <key, or TODO> · Platforms: <iOS/Android> · Store library: <name>
 
 ### Added / changed
 - <file>:<line> — <what> (e.g. x-app-key on sign-in, check before payment sheet, 4402 handling)

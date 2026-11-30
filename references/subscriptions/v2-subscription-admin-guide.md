@@ -277,7 +277,12 @@ Everything here is under **Subscriptions** in the portal, separately in each env
 - Fill in **all three Apple fields, or none**, and only with an iOS bundle ID.
 - **In production, an Apple plan can't be published until the three Apple fields are filled in.** In other environments a plan can be tried before Apple is set up.
 - Registering an app or adding a plan needs no reason. **Every change to an existing app or plan asks for one**, which goes in the audit log.
-- For **AiLENS**, don't register a new app: open **AiLENS** → edit → fill in the bundle ID, package and Apple fields for this environment.
+- For **AiLENS**, don't register a new app: open **AiLENS** → edit → fill in the bundle ID, package and Apple fields for this environment. Its key is `ailens`.
+
+**Every app that signs users in needs an app**, including apps that sell nothing, such as the **OTA tool** or another internal tool. Sign-ins without a key still count as AiLENS for now, but that fallback is being removed: after that, an app without a key can't sign in.
+1. **Subscriptions** → **Apps** → **Register app**. For an app that sells nothing, fill in only **Name** and **Key**: leave the store and Apple fields empty, and publish no plans. An app with no published plan isn't limited at all.
+2. Copy the **Key** and give it to the app's developers, or to the coding agent doing the work. They add it to the app as `x-app-key`.
+3. Register the app, with the same key, in **every** environment (dev, QA, staging, production) **before** a build that sends the key ships there. A key that isn't registered in an environment refuses every sign-in with `APP_KEY_INVALID`.
 
 ### 6.2 Upload the Apple key
 Open the app → **Store connection** → **Upload Apple key** → choose the `.p8` from §3.5.
@@ -344,7 +349,7 @@ Give the app's developers:
 - Each plan's **code**, and which store products it uses.
 - The link to the V2 Subscription Integration Guide.
 
-AiLENS needs no app key.
+AiLENS's key is `ailens`; its developers already have it.
 
 ### 6.8 Turn on the limits
 Open the app → edit → **Enforce limits**. Off, the numbers are worked out and shown, but nothing is refused. Turn it on when the plans are tested.

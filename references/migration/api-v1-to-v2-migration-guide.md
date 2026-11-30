@@ -137,7 +137,8 @@ Signing in creates a **session on the server** and returns an opaque **session t
 |---|---|
 | Sign in | Read the session token from the `set-auth-token` header (or `token` in the body) and keep it in secure storage (§4.3) |
 | Requests | Send `Authorization: Bearer <session token>` on every request |
-| `x-install-id` | Send it on every sign-in so the one-phone rule applies (§4.3) |
+| `x-app-key` | **Every app** sends its app key on every sign-in (§4.3). AiLENS: `ailens` |
+| `x-install-id` | AiLENS only: send it on every sign-in so the one-phone rule applies (§4.3). Other apps don't send it |
 | WebSockets | The `Authorization` header, or a one-time `?ticket=` (§9.2). Socket.IO `/live-agent` accepts only the header |
 | Sign-out | Remove the push token, then `POST /v2/auth/sign-out` with the Bearer header (§4.5) |
 
@@ -157,6 +158,7 @@ Browsers don't need to store anything: the cookie is set for them.
 ```http
 POST /v2/auth/sign-in/email
 Content-Type: application/json
+x-app-key: ailens
 x-install-id: 3f1c2a9e-8b7d-4e6f-9a10-2b3c4d5e6f70
 
 { "email": "user@example.com", "password": "correct-horse-battery" }
@@ -197,7 +199,19 @@ If no account exists for the email, this call **creates one** (as V1 `send-otp` 
 2. `POST /v2/auth/email-otp/verify-email` with `{ "email", "otp" }` → `{ "status": true, "token", "user" }`. The user is now signed in.
 3. To resend the code: `POST /v2/auth/email-otp/send-verification-otp` with `{ "email", "type": "email-verification" }`.
 
-**`x-install-id` (mobile apps).** Generate one UUID when the app is installed, keep it, and send it as `x-install-id` on every sign-in request. When a user signs in on a new phone, V2 signs out their **older** phones. Without this header, that rule doesn't apply.
+**`x-app-key` (every app).** V2 knows which app a user signed in with from the app key. Send `x-app-key: <app key>` on **every call that creates a session**: email, social and email-code sign-in, and the sign-up verification call.
+
+| App | Key |
+|---|---|
+| AiLENS | `ailens` |
+| A partner app, or an internal tool such as the OTA tool | Its own key. A ThinkAR super-admin registers the app in the portal (**Subscriptions** → **Apps** → **Register app**), copies its **Key** and gives it to you. Register it in every environment |
+
+- A key that isn't registered in that environment refuses the sign-in with `400 APP_KEY_INVALID`. It's a set-up error, not a wrong password.
+- Today a sign-in with **no** key still counts as AiLENS. That fallback is being removed, so **every app must send its key**. A V1 app never sent one: add it as part of this migration.
+- Keep the key in one place in the app's configuration. It's not a secret, but it must not change.
+- Browsers can't send it yet (it isn't on the CORS allowlist). Ask the API team before migrating a browser app.
+
+**`x-install-id` (AiLENS only).** Generate one UUID when the app is installed, keep it, and send it as `x-install-id` on every sign-in request. When a user signs in on a new phone, V2 signs out their **older** phones. Without this header, that rule doesn't apply. **Other apps must not send it:** it isn't kept apart per app, so their sign-in would sign the user out of AiLENS.
 
 **Password rules.** Passwords must be **12 to 128 characters**. Update your sign-up, reset and change-password forms.
 
@@ -989,7 +1003,8 @@ Socket.IO `/live-agent` accepts **only** the `authorization` header.
 1. **Base URLs:** REST `https://<host>/v2`; Socket.IO `https://<host>` (`/live-agent`); translation `wss://<host>/v2/translation/live`. Remove the separate translation host.
 2. **Token storage:** replace the JWT + refresh token with **one session token** taken from the `set-auth-token` header. Keep it in secure storage.
 3. **Requests:** keep `Authorization: Bearer <session token>`.
-4. **`x-install-id`:** generate a UUID on first launch, persist it, and send it on every sign-in.
+4. **`x-app-key`:** send the app's key on every sign-in (AiLENS: `ailens`; other apps: their key from the portal, §4.3).
+   - **`x-install-id` (AiLENS only):** generate a UUID on first launch, persist it, and send it on every sign-in.
 5. **Sessions:** delete refresh logic. On `401` return to sign-in. A sign-in on a newer phone signs this phone out.
 6. **Sign-out (in this order):** `DELETE /v2/me/push-token` → `POST /v2/auth/sign-out` → clear local data. Removing the push token after sign-out fails with `401`.
 7. **Push (optional):** `PUT /v2/me/push-token` after sign-in, with `{ "platform": "ios" | "android", "token": "<Expo push token>" }`.
@@ -1038,7 +1053,8 @@ Socket.IO `/live-agent` accepts **only** the `authorization` header.
 - [ ] Remove access/refresh token storage, the refresh call and expiry timers.
 - [ ] Mobile/API: store the session token from `set-auth-token`; send `Authorization: Bearer`.
 - [ ] Web: drop the `Authorization` header; use `credentials: "include"`.
-- [ ] Mobile: create, persist and send `x-install-id` on sign-in.
+- [ ] Every app: send `x-app-key` on every sign-in; the key is registered in each environment's portal.
+- [ ] AiLENS: create, persist and send `x-install-id` on sign-in. Other apps: don't send it.
 - [ ] Update sign-in: email, social (`idToken` object), email code.
 - [ ] Update sign-up: `name`, 12–128 character passwords, code verification.
 - [ ] Update password reset, change password (`currentPassword`) and change email (two links, `callbackURL`).
@@ -1095,6 +1111,9 @@ Socket.IO `/live-agent` accepts **only** the `authorization` header.
 |---|---|---|
 | Every call returns `404 NOT_FOUND` | Still using `/api/v1/...` | Use `/v2/...` |
 | `401` right after the update | V1 token in use | Sign in again with V2 |
+| Sign-in fails with `400 APP_KEY_INVALID` | The app key isn't registered in this environment, or is mistyped | Register the app in **Subscriptions → Apps** there, or fix the key |
+| Sign-in refused although the password is right, and no key is sent | The no-key fallback has been removed | Send `x-app-key` (§4.3) |
+| Users of another app are signed out of AiLENS | That app sends `x-install-id` | Remove it; only AiLENS sends it |
 | `401` on calls although sign-in worked | Token not sent, or the JWT from `/v2/auth/token` used | Send the `set-auth-token` value as `Authorization: Bearer` |
 | Browser: signed in but the next call is `401` | Cookie not sent | Add `credentials: "include"`; check the origin is allowlisted |
 | Browser: CORS error | Origin not on the allowlist | Ask the API team to add it |
@@ -1178,7 +1197,8 @@ Socket.IO `/live-agent` accepts **only** the `authorization` header.
 | `Idempotency-Key` header | — (removed) |
 | `cloud_token` / `cloud_token_ble` (from verify) | — (generated by the app, §6.8) |
 | Legacy MBNetwork hosts | — (retired, §5.6) |
-| — | `x-install-id` header (mobile sign-in) |
+| — | `x-app-key` header (every app, every sign-in) |
+| — | `x-install-id` header (AiLENS sign-in only) |
 
 **Field renames (most common)**
 

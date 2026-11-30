@@ -32,9 +32,9 @@ After that, the stores tell our server about renewals, failed payments, cancella
 ## 2. How plans work
 
 ### 2.1 Apps and app keys
-- Every app that sells plans is an **app** on our server, with its own plans. An app is named by its **app key**.
-- AiLENS is the app key `ailens`. A sign-in that sends **no** key counts as AiLENS.
-- A partner app gets its own key from us, per environment. Its users count against **its** plans, not AiLENS's.
+- Every app that signs users in is an **app** on our server, with its own plans: AiLENS, each partner app, and internal tools such as the OTA tool. An app is named by its **app key**.
+- **Every app sends its key** at sign-in (§4.1). AiLENS's key is `ailens`. Other apps get theirs from a ThinkAR super-admin.
+- A partner app's users count against **its** plans, not AiLENS's.
 - The key is fixed when the session is created (§4.1). Requests after sign-in can't change it.
 
 ### 2.2 Plans
@@ -104,7 +104,7 @@ Two things need you: **a build with the store library** for Play Console (Google
 | Item | Notes |
 |---|---|
 | API base URL | `https://<host>`; REST under `/v2` |
-| App key | Partner apps only. AiLENS sends none |
+| App key | Every app. AiLENS: `ailens`. Other apps: the key from **Subscriptions → Apps** in the portal (§4.1) |
 | Each plan's code and store products | `GET /v2/me/plans` returns them too |
 
 A product that isn't on a published plan is refused with `STORE_PRODUCT_UNKNOWN`. Ask your admin to add it.
@@ -139,18 +139,26 @@ x-app-key: <your app key>
 
 | App | What to send |
 |---|---|
-| **AiLENS** | Nothing. No key means AiLENS (`ailens`) |
-| **Partner app** | `x-app-key: <your key>`, on every sign-in |
+| **AiLENS** | `x-app-key: ailens` |
+| **Partner app** | `x-app-key: <its key>` |
+| **Internal tool** (e.g. the OTA tool) | `x-app-key: <its key>` |
+
+**Every app must send it.** Today a sign-in with no key still counts as AiLENS, but that fallback is being removed. After that, a sign-in without `x-app-key` is refused. Don't rely on the fallback: add the key now.
+
+**Getting the key:**
+1. A ThinkAR super-admin opens the portal → **Subscriptions** → **Apps** → **Register app** (admin guide §6.1), enters the app's name, and saves. AiLENS is already registered.
+2. They copy the app's **Key** (filled in from the name, fixed once saved) and give it to the developer, or to the coding agent doing the work.
+3. Keep it in the app's configuration, in one place. Use the same key in every environment, but the app must be registered in **each** environment's portal: a key that isn't registered there refuses every sign-in.
 
 - The key is saved with the session and used for every later request. You may send it on other calls too (the store test app does), but only the sign-in counts.
 - **An unknown key refuses the sign-in** with `400 APP_KEY_INVALID`, and no session is created. It's a set-up error: check the key and the environment. Never show it to the user as a password problem.
 - **Changing the key needs a new sign-in.** An existing session keeps its app.
-- **A missing key in a partner app is a silent bug.** The user signs in fine, but counts as AiLENS and gets AiLENS's plans. Test it (§12).
-- **Browsers can't send it** (it isn't on the CORS allowlist). A browser session always counts as AiLENS. Plans are sold through the mobile stores, so this only matters for showing usage on the web.
+- **A missing key is a bug, even before the fallback goes.** Today the user signs in fine but counts as AiLENS and gets AiLENS's plans; later the sign-in fails. Test it (§12).
+- **Browsers can't send it yet** (it isn't on the CORS allowlist), so a browser session counts as AiLENS. Before the fallback is removed, the API must allow the header for browser apps; ask the API team if you build one.
 
 **`x-install-id`:**
 - **AiLENS:** keep sending it on sign-in (one phone per account).
-- **Partner apps: don't send it.** AiLENS uses it to sign out the user's other phones, and it is not kept apart per app: your sign-in would sign the user out of AiLENS.
+- **Every other app (partner apps, internal tools): don't send it.** AiLENS uses it to sign out the user's other phones, and it is not kept apart per app: your sign-in would sign the user out of AiLENS.
 
 ### 4.2 Naming the glasses
 Plans can depend on the glasses model, so the server needs to know which glasses the user is using.
@@ -643,12 +651,12 @@ const planForPair = (device: Device) => livePlans.find((p) => covers(p, device))
 
 **Set-up**
 - [ ] Store and portal set-up done by your admin (the admin guide's end-to-end test passes).
-- [ ] Partner app: app key per environment received and configured.
+- [ ] App key received from **Subscriptions → Apps** and configured (AiLENS: `ailens`).
 - [ ] A build with the store library uploaded to Play Console.
 - [ ] Separate test app (bundle ID / package) pointed at our test server.
 
 **Sign-in and headers**
-- [ ] Partner app: `x-app-key` on every call that creates a session. AiLENS: none.
+- [ ] `x-app-key` on every call that creates a session, in every app (AiLENS: `ailens`). The key is registered in each environment's portal.
 - [ ] `APP_KEY_INVALID` handled as a set-up error.
 - [ ] Partner app: no `x-install-id`. AiLENS: keeps it.
 - [ ] `x-device-id` on every REST call once glasses are paired; `device_mac` on live sessions.
@@ -685,8 +693,9 @@ const planForPair = (device: Device) => livePlans.find((p) => covers(p, device))
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Partner app shows AiLENS's plans | No `x-app-key` on sign-in | Send it on every sign-in call; sign in again |
-| Sign-in fails with `400 APP_KEY_INVALID` | Wrong key, or the key for another environment | Check the key per environment |
+| The app shows AiLENS's plans | No `x-app-key` on sign-in (the fallback counts it as AiLENS) | Send it on every sign-in call; sign in again |
+| Sign-in refused with no key sent | The no-key fallback has been removed | Send `x-app-key` |
+| Sign-in fails with `400 APP_KEY_INVALID` | Wrong key, or the app isn't registered in this environment's portal | Check the key; register the app in **Subscriptions → Apps** there |
 | The user is signed out of AiLENS when they sign in to a partner app | The partner app sends `x-install-id` | Remove it from the partner app |
 | A model-only plan is missing, or `STORE_PLAN_NOT_FOR_DEVICE` | No `x-device-id`, an id the user doesn't own, or other glasses | Send the owned device's id from `GET /v2/devices` |
 | `deviceId: null` in `GET /v2/me/subscription` | Same as above | Same as above |
@@ -718,7 +727,7 @@ const planForPair = (device: Device) => livePlans.find((p) => covers(p, device))
 - Sending the same purchase twice at once (listener + launch replay).
 - Showing a hard-coded price instead of the store's.
 - Treating amounts as JS numbers, or `quota: null` as zero (it means unlimited).
-- A partner app forgetting `x-app-key`, or sending `x-install-id`.
+- Any app forgetting `x-app-key` (AiLENS included), or an app other than AiLENS sending `x-install-id`.
 - Not sending `x-device-id`, so model-only plans never show.
 - Treating a plan as tied to one pair of glasses instead of a glasses model.
 - Reusing one pair's plan state for another pair after a switch.
@@ -751,7 +760,7 @@ All `/v2/me/*` calls need the session (`Authorization: Bearer`) and take `x-devi
 ### 16.2 Headers
 | Header | Where | Purpose |
 |---|---|---|
-| `x-app-key` | Sign-in calls | The app whose plans apply (none = AiLENS) |
+| `x-app-key` | Every call that creates a session, **every app** | The app whose plans apply. AiLENS: `ailens`. Required: the no-key fallback is being removed |
 | `x-device-id` | Every REST call once paired | The glasses in use (device UUID) |
 | `device_mac` (query) | Live agent / translation handshake | The glasses in use |
 | `x-install-id` | Sign-in, **AiLENS only** | One phone per account |
