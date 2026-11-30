@@ -35,7 +35,7 @@ The same instructions ship in three formats, so every agent reads the same rules
 ### With the `skills` CLI (recommended)
 You need Node.js (`node --version`, `npm --version`). From the root of your project, run:
 ```bash
-npx skills add https://github.com/ThinkAR-PTE-LTD/v2-migration-skill --skill thinkar-api-v2
+npx skills add https://github.com/ThinkAR-PTE-LTD/thinkar-api-v2 --skill thinkar-api-v2
 ```
 1. Choose the coding agent(s) to install it for (Claude Code, Codex, Cursor, …).
 2. Choose **Symlink** (recommended) or **Copy**.
@@ -51,7 +51,7 @@ Useful flags:
 
 ```bash
 # Example: Claude Code only, every project, no prompts
-npx skills add https://github.com/ThinkAR-PTE-LTD/v2-migration-skill --skill thinkar-api-v2 -g -a claude-code -y
+npx skills add https://github.com/ThinkAR-PTE-LTD/thinkar-api-v2 --skill thinkar-api-v2 -g -a claude-code -y
 ```
 
 Then open your coding agent and ask it to "use the thinkar-api-v2 skill" (see `ThinkAR_API_V2_Skill_Guide.html` for ready-made prompts).
@@ -70,7 +70,7 @@ npx skills update thinkar-api-v2    # update this skill to the latest version
 The skill used to be called `thinkar-api-v1-to-v2-migration`. `update` doesn't follow a renamed skill, so remove the old one and add the new one:
 ```bash
 npx skills remove thinkar-api-v1-to-v2-migration
-npx skills add https://github.com/ThinkAR-PTE-LTD/v2-migration-skill --skill thinkar-api-v2
+npx skills add https://github.com/ThinkAR-PTE-LTD/thinkar-api-v2 --skill thinkar-api-v2
 ```
 Use the same `-g` / `-a` flags you used the first time. Then run `npx skills list` and check that only `thinkar-api-v2` is listed.
 
